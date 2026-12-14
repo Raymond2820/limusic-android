@@ -1,0 +1,75 @@
+# iOS port: progress
+
+Read this at the start of every session. Update it at the end of every task.
+Keep it short: move finished tasks to the Log as one line, keep only the last 10 log lines.
+
+## Current state
+
+- Phase: 0 (setup)
+- Android build: not yet verified
+- iOS build: no iOS targets yet
+- In progress: nothing
+
+## Next up
+
+The first unchecked task below, unless "In progress" says otherwise.
+
+## Tasks
+
+Each task should fit in one session. If one turns out bigger, split it here before starting.
+
+### Phase 0: setup (done by hand)
+- [x] 0.1 Android baseline builds: `./gradlew :androidApp:assembleDebug`
+
+### Phase 1: iOS targets, module by module
+Add `iosArm64()` + `iosSimulatorArm64()`, replace Java-only APIs in commonMain, stub iOS actuals with `TODO()`.
+Done when: the module compiles for iosSimulatorArm64 AND the Android build still passes.
+- [ ] 1.1 core/common
+- [ ] 1.2 core/domain
+- [ ] 1.3 lastfm
+- [ ] 1.4 core/service/ktorExt (Darwin engine for iOS)
+- [ ] 1.5 core/service/kotlinYtmusicScraper (stub the iOS `Extractor` actual for now)
+- [ ] 1.6 core/service/lyricsService (stub romanization on iOS)
+- [ ] 1.7 core/service/discord, listenTogether, autoEqService
+- [ ] 1.8 core/data (Room + DataStore on iOS, stub the media service handler)
+- [ ] 1.9 composeApp: replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
+- [ ] 1.10 composeApp: iOS actuals for every `expect`, stubbed
+
+### Phase 2: the app launches
+- [ ] 2.1 iosApp Xcode project showing the Compose UI via `ComposeUIViewController`
+- [ ] 2.2 Koin and app startup on iOS; app opens in the simulator without crashing
+- [ ] 2.3 Home, search and browse load, with images
+
+### Phase 3: streams
+- [ ] 3.1 iOS `actual class Extractor` on top of the shared cipher / QuickJS code
+- [ ] 3.2 PoToken minting with WKWebView (port of WebPoTokenMinter)
+- [ ] 3.3 A playable stream URL is logged for a test song
+
+### Phase 4: playback
+- [ ] 4.1 AVPlayer implementation of `MediaPlayerInterface`: play, pause, seek
+- [ ] 4.2 Queue, next/previous, wired into the media service handler
+- [ ] 4.3 AVAudioSession (playback) + Background Modes: Audio
+- [ ] 4.4 Lock screen: MPNowPlayingInfoCenter + MPRemoteCommandCenter
+- [ ] 4.5 Runs on a real iPhone, keeps playing with the screen locked
+
+### Phase 5: the rest (reorder as you like)
+- [ ] 5.1 Sign-in (WKWebView cookies)
+- [ ] 5.2 Lyrics
+- [ ] 5.3 Open URL, share, clipboard
+- [ ] 5.4 Downloads
+- [ ] 5.5 File pickers / Spotify import
+
+### Out of scope for now
+CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer, crossfade.
+
+## Notes and decisions
+
+<!-- Things a future session must know: choices made, gotchas, why something was done a certain way. -->
+
+## Known issues
+
+<!-- Bugs or TODO() stubs that matter, with file paths. -->
+
+## Log (last 10)
+
+<!-- YYYY-MM-DD  task id  one-line result  (commit hash) -->
