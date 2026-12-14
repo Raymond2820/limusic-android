@@ -220,14 +220,14 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
+import com.simohypers.limusic.expect.formatLocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 
 /** A unix second as the local clock time, for "carries on at" and "paused until". */
 internal fun clockTime(unix: Long): String =
-    Instant.ofEpochSecond(unix).atZone(ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+    Instant.fromEpochSeconds(unix).toLocalDateTime(TimeZone.currentSystemDefault()).let { formatLocalTime(it.hour, it.minute) }
 
 /** An import error code as a string resource and its argument; null for a message that isn't a code. */
 internal fun spotifyErrorRes(code: String): Pair<StringResource, String?>? =
@@ -754,12 +754,12 @@ private fun MatchingView(
     // known once searches have run for a while.
     val start = remember(s.gen) { mutableStateOf<Pair<Long, Int>?>(null) }
     LaunchedEffect(s.gen, s.done) {
-        if (start.value == null && s.done > 0) start.value = System.currentTimeMillis() to s.done
+        if (start.value == null && s.done > 0) start.value = kotlin.time.Clock.System.now().toEpochMilliseconds() to s.done
     }
     val eta =
         start.value?.let { (t0, d0) ->
             val did = s.done - d0
-            if (did < 5) null else ((System.currentTimeMillis() - t0) / did * (s.total - s.done) / 60_000).toInt() + 1
+            if (did < 5) null else ((kotlin.time.Clock.System.now().toEpochMilliseconds() - t0) / did * (s.total - s.done) / 60_000).toInt() + 1
         }
     val single = s.lists.singleOrNull()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -44,6 +44,8 @@ kotlin {
             jvmTarget.set(JvmTarget.JVM_17)
         }
     }
+    iosArm64()
+    iosSimulatorArm64()
 
     sourceSets {
         dependencies {
@@ -51,9 +53,12 @@ kotlin {
             val koinBom = project.dependencies.platform(libs.koin.bom)
             implementation(composeBom)
             implementation(koinBom)
-            implementation(libs.commons.io)
         }
         androidMain.dependencies {
+            implementation(libs.commons.io)
+            implementation(libs.ui.tooling.preview)
+            // Android keeps OkHttp for Coil; iOS uses the Ktor fetcher with the Darwin engine.
+            api(libs.coil.network.okhttp)
             api(project.dependencies.platform(libs.koin.bom))
             api(libs.koin.android)
             implementation(libs.koin.androidx.compose)
@@ -93,8 +98,6 @@ kotlin {
             implementation(libs.compose.material3.adaptive)
             implementation(libs.compose.material.ripple)
 
-            implementation(libs.ui.tooling.preview)
-
             // Other module
             api(projects.common)
             api(projects.domain)
@@ -110,10 +113,10 @@ kotlin {
 
             // Kotlin Serialization
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.okio)
 
             // Coil
             api(libs.coil.compose)
-            api(libs.coil.network.okhttp)
             api(libs.kmpalette.core)
             api(libs.kmpalette.network)
             implementation(libs.materialkolor)
@@ -144,6 +147,10 @@ kotlin {
             api(libs.cmptoast)
 
             // Liquid glass
+        }
+        iosMain.dependencies {
+            implementation(libs.coil.network.ktor3)
+            implementation(libs.ktor.client.darwin)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

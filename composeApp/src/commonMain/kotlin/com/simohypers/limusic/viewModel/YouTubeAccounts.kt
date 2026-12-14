@@ -24,6 +24,7 @@ import multiplatform.network.cmptoast.ToastDuration
 import multiplatform.network.cmptoast.showToast
 import org.jetbrains.compose.resources.getString
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted

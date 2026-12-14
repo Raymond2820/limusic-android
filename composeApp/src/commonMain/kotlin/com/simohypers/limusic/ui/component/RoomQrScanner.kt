@@ -1,5 +1,7 @@
 package com.simohypers.limusic.ui.component
 
+import com.simohypers.limusic.expect.ui.fullScreenDialogProperties
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -189,7 +191,7 @@ fun RoomQrScanner(
 
     Dialog(
         onDismissRequest = close,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        properties = fullScreenDialogProperties(),
     ) {
         CameraDialogWindow()
         val density = LocalDensity.current

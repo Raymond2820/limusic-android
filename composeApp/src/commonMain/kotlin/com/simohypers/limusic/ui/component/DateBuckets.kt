@@ -28,8 +28,7 @@ import limusic.composeapp.generated.resources.liked_this_week
 import limusic.composeapp.generated.resources.today
 import limusic.composeapp.generated.resources.yesterday
 import org.jetbrains.compose.resources.stringResource
-import java.time.format.TextStyle
-import java.util.Locale
+import com.simohypers.limusic.expect.monthName
 
 /** A list heading for when something happened: liked songs by when they were liked, plays by day. */
 sealed interface DateBucket {
@@ -82,10 +81,7 @@ fun DateBucket.label(today: LocalDate): String =
         DateBucket.Earlier -> stringResource(Res.string.liked_earlier)
         is DateBucket.InMonth -> {
             val name =
-                java.time.Month
-                    .of(month)
-                    .getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault())
-                    .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                monthName(month).replaceFirstChar { it.titlecase() }
             if (year == today.year) name else "$name $year"
         }
     }

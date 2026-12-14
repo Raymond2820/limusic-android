@@ -156,9 +156,7 @@ import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import com.simohypers.limusic.domain.extension.epochMillisToLocalDateTime
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -1942,10 +1940,9 @@ fun SettingScreen(
                                                 if (autoBackupLastTime == 0L) {
                                                     stringResource(Res.string.never)
                                                 } else {
-                                                    DateTimeFormatter
-                                                        .ofPattern("yyyy-MM-dd HH:mm:ss")
-                                                        .withZone(ZoneId.systemDefault())
-                                                        .format(Instant.ofEpochMilli(autoBackupLastTime))
+                                                    epochMillisToLocalDateTime(autoBackupLastTime).format(
+                                                        LocalDateTime.Format { byUnicodePattern("yyyy-MM-dd HH:mm:ss") },
+                                                    )
                                                 },
                                         )
                                     }

@@ -22,7 +22,7 @@ import com.simohypers.limusic.extension.rgbFactor
 import com.simohypers.limusic.getPlatform
 import com.simohypers.limusic.ui.theme.desktopPanelDark
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import com.simohypers.limusic.expect.plainHttpClient
 
 /**
  * Home's ambient top glow for pages that have no artwork of their own: the theme's primary tone
@@ -96,4 +96,4 @@ fun AmbientThemeGlow(
  * per recomposition or per visit leaked those for the life of the process.
  */
 // ponytail: lives as long as the process, so nothing ever closes it
-val artworkTintHttpClient by lazy { HttpClient(CIO) }
+val artworkTintHttpClient by lazy { plainHttpClient() }

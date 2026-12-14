@@ -13,8 +13,7 @@ import com.simohypers.limusic.domain.utils.PlaylistSort.PLAYS
 import com.simohypers.limusic.domain.utils.PlaylistSort.TITLE
 import com.simohypers.limusic.domain.utils.PlaylistSort.TOP
 import com.simohypers.limusic.domain.utils.toTrack
-import java.text.Collator
-import java.util.IdentityHashMap
+import com.simohypers.limusic.expect.collateBase
 
 // Desktop's playlist sorting (ui/src/lib/sort.ts). Wherever YouTube offers a sort menu it orders the
 // playlist itself, and remembers it, so the page asks it for an ordered list (PlaylistViewModel).
@@ -72,7 +71,6 @@ fun storedExactly(
 fun fetchSort(sort: PlaylistSort) = if (sort == PLAYS) DEFAULT else sort
 
 // Desktop's Intl.Collator(numeric, base): case and accents ignored, digit runs compared as numbers.
-private val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
 private val runs = Regex("\\d+|\\D+")
 
 private fun compareText(
@@ -89,7 +87,7 @@ private fun compareText(
                 val (m, n) = p.trimStart('0') to q.trimStart('0')
                 if (m.length != n.length) m.length.compareTo(n.length) else m.compareTo(n)
             } else {
-                collator.compare(p, q)
+                collateBase(p, q)
             }
         if (c != 0) return c
     }
@@ -151,8 +149,17 @@ fun sortPhonePlaylist(
     if (sort.isDefault || rows.size < 2) return rows
     val base = if (sort.sort == NEWEST || sort.sort == OLDEST) rows.sortedBy { it.second.inPlaylist } else rows
     // By identity, not videoId: a song can sit in a playlist twice.
-    val row = IdentityHashMap<Track, Pair<SongEntity, PairSongLocalPlaylist>>()
-    val tracks = base.map { r -> r.first.toTrack().also { row[it] = r } }
+    val row = HashMap<ByIdentity, Pair<SongEntity, PairSongLocalPlaylist>>()
+    val tracks = base.map { r -> r.first.toTrack().also { row[ByIdentity(it)] = r } }
     val plays = rows.associate { it.first.videoId to it.first.totalPlayTime }
-    return sortTracks(tracks, sort.sort, baseNewestFirst = false, desc = sort.desc, plays = plays).map { row.getValue(it) }
+    return sortTracks(tracks, sort.sort, baseNewestFirst = false, desc = sort.desc, plays = plays).map { row.getValue(ByIdentity(it)) }
+}
+
+/** A map key equal only to the same [Track] instance (common code has no IdentityHashMap). */
+private class ByIdentity(
+    val track: Track,
+) {
+    override fun equals(other: Any?) = other is ByIdentity && other.track === track
+
+    override fun hashCode() = track.hashCode()
 }

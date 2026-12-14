@@ -20,8 +20,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.IO
+import kotlin.time.Clock
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 /**
  * HTTP(S) images use cache for 24 hours. After that the cached copy still shows at once and a
@@ -34,7 +38,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class NetworkFirstInterceptor(
     private val ttlMillis: Long = 24L * 60 * 60 * 1000,
-    private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val imageLoader: () -> ImageLoader,
 ) : Interceptor {
     init {
@@ -47,7 +51,8 @@ class NetworkFirstInterceptor(
     }
 
     private val requestLocks = mutableMapOf<String, RequestLock>()
-    private val refreshing = ConcurrentHashMap.newKeySet<String>()
+    // Keys with a refresh in flight; a StateFlow because common code has no concurrent set.
+    private val refreshing = MutableStateFlow(emptySet<String>())
     private val registryMutex = Mutex()
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
@@ -116,7 +121,7 @@ class NetworkFirstInterceptor(
 
         // Keep a successfully decoded stale image alive while refreshing. A failed refresh can
         // return it even if another request evicts its disk entry in the meantime.
-        val temporaryKey = "coil-network-first:${UUID.randomUUID()}"
+        val temporaryKey = "coil-network-first:${@OptIn(ExperimentalUuidApi::class) Uuid.random()}"
         val networkRequest = request.newBuilder()
             .memoryCachePolicy(if (request.memoryCachePolicy.writeEnabled) CachePolicy.WRITE_ONLY else CachePolicy.DISABLED)
             .diskCachePolicy(if (request.diskCachePolicy.writeEnabled) CachePolicy.WRITE_ONLY else CachePolicy.DISABLED)
@@ -179,13 +184,15 @@ class NetworkFirstInterceptor(
         request: ImageRequest,
         diskKey: String,
     ) {
-        if (!refreshing.add(diskKey)) return
+        var added = false
+        refreshing.update { keys -> (keys + diskKey).also { added = it.size != keys.size } }
+        if (!added) return
         val refreshRequest = request.newBuilder()
             .target(null)
             .listener(
-                onCancel = { refreshing.remove(diskKey) },
-                onError = { _, _ -> refreshing.remove(diskKey) },
-                onSuccess = { _, _ -> refreshing.remove(diskKey) },
+                onCancel = { refreshing.update { it - diskKey } },
+                onError = { _, _ -> refreshing.update { it - diskKey } },
+                onSuccess = { _, _ -> refreshing.update { it - diskKey } },
             )
             // The caller's size resolver belongs to its view; the size it settled on keeps the RAM key.
             .size(chain.size)

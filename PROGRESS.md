@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 1 (iOS targets)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper, :lyricsService, :discord, :listenTogether, :autoEqService, :data compile for iosArm64 + iosSimulatorArm64
+- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper, :lyricsService, :discord, :listenTogether, :autoEqService, :data compile for iosArm64 + iosSimulatorArm64; :composeApp has iOS targets, only missing `actual`s fail (1.10)
 - In progress: nothing
 
 ## Next up
@@ -32,7 +32,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 1.6 core/service/lyricsService (needs common, domain, ktorExt; stub romanization on iOS)
 - [x] 1.7 core/service/discord, listenTogether, autoEqService (need common, ktorExt; discord also domain)
 - [x] 1.8 core/data (needs every module above; media3 is androidMain-only. Room + DataStore on iOS, stub the media service handler)
-- [ ] 1.9 composeApp (needs all of the above; media3/cast-empty are androidMain-only): replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
+- [x] 1.9 composeApp (needs all of the above; media3/cast-empty are androidMain-only): replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
 - [ ] 1.10 composeApp: iOS actuals for every `expect`, stubbed
 
 ### Phase 2: the app launches
@@ -68,6 +68,8 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - Module Gradle name is `:common` (dir core/common).
 - `withLock` in `:common` is now public; `:data` uses it (SpotifyImport aliases it `as synchronized` to keep the diff small).
 - Room: `MusicDatabase` has `@ConstructedBy(MusicDatabaseConstructor)`; manual migrations + open callback live in commonMain `MusicDatabaseMigrations.kt`, shared by both builders. iOS files (DB, DataStore, fileDir) go in Application Support.
+- composeApp: Coil uses OkHttp on Android (androidMain) and coil-network-ktor3 + Darwin on iOS (iosMain). Locale formatting, Unicode text queries, the bare Ktor client and full-screen DialogProperties are expect/actual in `composeApp/.../expect/` (LocalizedFormat, TextUnicode, PlainHttpClient, ui/FullScreenDialog); Android actuals keep the old java.* code, iOS ones use Foundation. Zip/file-size helpers moved to androidMain `extension/FileExt.android.kt`. The 1.10 list: run `./gradlew :composeApp:compileKotlinIosSimulatorArm64` and stub every "has no 'actual'" (~60).
+- `:common`'s inline `withLock` is built for JVM 21 and can't be inlined into composeApp (JVM 17); use something else there (NetworkFirstInterceptor uses a MutableStateFlow set).
 - `Dispatchers.IO` in commonMain needs `import kotlinx.coroutines.IO` (Native). Module `:domain` is dir core/domain.
 
 ## Known issues
@@ -80,6 +82,9 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 - `:data` iOS stubs (core/data/src/iosMain/...): `createMediaServiceHandler` is `TODO()` (phase 4); `loadMediaService` is a no-op; proxy auth is a no-op; `getCookies` returns empty (phase 5.1); `unzipEntries` (Spotify export zip) is `TODO()` (5.5, okio `openZip` may do).
 - SpotifyImport catches `okio.IOException`; on iOS Ktor's network errors are `kotlinx.io.IOException`, so those may be misclassified there. StreamRepositoryImpl now uses `kotlinx.io.IOException` (same class as java.io on Android).
+
+- iOS `isSeparableScript` / `isLeftToRight` (composeApp iosMain TextUnicode.ios.kt) approximate java's UnicodeScript / Bidi with code point ranges.
+- Pre-existing, not from the port: `:composeApp:testAndroidHostTest` has 1 failing test, AppearanceTest (expected DEFAULT, was TOKYO_NIGHT); fails on 64223cb3 too.
 
 <!-- Bugs or TODO() stubs that matter, with file paths. -->
 
@@ -94,3 +99,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  1.6  lyricsService: iOS targets, no-op iosMain actuals for PlatformRomanizer and RomanizationDictionaryPack; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.7  discord, listenTogether, autoEqService: iOS targets only, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.8  core/data: iOS targets + Room KSP, iosMain actuals (Room/DataStore/files/device), shared migrations, Unicode/zip expect/actual for Spotify, java.* removed from commonMain; iOS + host tests + Android assembleDebug OK
+2026-12-14  1.9  composeApp: iOS targets; java.*/String.format/CIO/Collator/BreakIterator/Bidi out of commonMain via okio, kotlinx-datetime and new expect/actuals; only missing actuals left on iOS; assembleDebug OK, host tests 75/76 (AppearanceTest fails on HEAD too)

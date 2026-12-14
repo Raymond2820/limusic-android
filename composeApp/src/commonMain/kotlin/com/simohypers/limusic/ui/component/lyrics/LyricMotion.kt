@@ -71,7 +71,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.simohypers.limusic.extension.ParsedRichSyncLine
-import java.text.BreakIterator
+import com.simohypers.limusic.expect.graphemes
+import com.simohypers.limusic.expect.isSeparableScript
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -132,48 +133,10 @@ internal fun heldLetters(
     endMs: Long,
 ): List<Letter>? {
     val span = endMs - startMs
-    if (span < HELD_MS || text.isEmpty() || !text.separable()) return null
+    if (span < HELD_MS || text.isEmpty() || !isSeparableScript(text)) return null
     val parts = graphemes(text)
     if (parts.size !in 2..MAX_LETTERS) return null
     return parts.mapIndexed { i, s -> Letter(s, startMs + span * i / parts.size, startMs + span * (i + 1) / parts.size) }
-}
-
-private fun String.separable(): Boolean {
-    var i = 0
-    while (i < length) {
-        val cp = codePointAt(i)
-        val script = Character.UnicodeScript.of(cp)
-        val ok =
-            script == Character.UnicodeScript.LATIN ||
-                script == Character.UnicodeScript.GREEK ||
-                script == Character.UnicodeScript.CYRILLIC ||
-                when (Character.getType(cp).toByte()) {
-                    Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK,
-                    Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER,
-                    Character.CONNECTOR_PUNCTUATION, Character.DASH_PUNCTUATION, Character.START_PUNCTUATION,
-                    Character.END_PUNCTUATION, Character.INITIAL_QUOTE_PUNCTUATION, Character.FINAL_QUOTE_PUNCTUATION,
-                    Character.OTHER_PUNCTUATION,
-                    -> true
-                    else -> false
-                }
-        if (!ok) return false
-        i += Character.charCount(cp)
-    }
-    return true
-}
-
-private fun graphemes(text: String): List<String> {
-    val it = BreakIterator.getCharacterInstance()
-    it.setText(text)
-    val out = mutableListOf<String>()
-    var start = it.first()
-    var end = it.next()
-    while (end != BreakIterator.DONE) {
-        out += text.substring(start, end)
-        start = end
-        end = it.next()
-    }
-    return out
 }
 
 /**
