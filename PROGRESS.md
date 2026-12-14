@@ -5,9 +5,9 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 ## Current state
 
-- Phase: 0 (setup)
-- Android build: not yet verified
-- iOS build: no iOS targets yet
+- Phase: 1 (iOS targets)
+- Android build: passes (assembleDebug, 2026-12-14)
+- iOS build: :common compiles for iosArm64 + iosSimulatorArm64
 - In progress: nothing
 
 ## Next up
@@ -24,7 +24,7 @@ Each task should fit in one session. If one turns out bigger, split it here befo
 ### Phase 1: iOS targets, module by module
 Add `iosArm64()` + `iosSimulatorArm64()`, replace Java-only APIs in commonMain, stub iOS actuals with `TODO()`.
 Done when: the module compiles for iosSimulatorArm64 AND the Android build still passes.
-- [ ] 1.1 core/common
+- [x] 1.1 core/common
 - [ ] 1.2 core/domain
 - [ ] 1.3 lastfm
 - [ ] 1.4 core/service/ktorExt (Darwin engine for iOS)
@@ -64,7 +64,8 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Notes and decisions
 
-<!-- Things a future session must know: choices made, gotchas, why something was done a certain way. -->
+- `synchronized` isn't in commonMain; use `withLock(lock) {}` from `:common` (expect/actual, NSRecursiveLock on iOS) in other modules' ordering. Only `:common` exposes it as `internal`; make it public if another module needs it.
+- Module Gradle name is `:common` (dir core/common).
 
 ## Known issues
 
@@ -72,4 +73,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-<!-- YYYY-MM-DD  task id  one-line result  (commit hash) -->
+2026-12-14  1.1  core/common: added iOS targets, replaced `synchronized` with expect/actual `withLock`; Android + iOS compile OK

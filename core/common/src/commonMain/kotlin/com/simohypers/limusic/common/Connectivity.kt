@@ -31,7 +31,7 @@ object Connectivity {
     fun update(
         network: Long?,
         validated: Boolean,
-    ) = synchronized(this) {
+    ) = withLock(this) {
         val old = _state.value
         val fresh = network != null && (network != this.network || (validated && !old.validated))
         this.network = network
@@ -40,7 +40,7 @@ object Connectivity {
 
     /** [network] went away. Only the default one's loss matters; an old one dropping after a switch does not. */
     fun lost(network: Long) =
-        synchronized(this) {
+        withLock(this) {
             if (network == this.network) update(null, false)
         }
 
