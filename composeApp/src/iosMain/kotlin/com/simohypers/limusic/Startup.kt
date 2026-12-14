@@ -40,4 +40,5 @@ fun startLimusic() {
         loadKoinModules(viewModelModule)
     }
     maybeSelfTestStream()
+    maybeSelfTestPlayer()
 }

@@ -28,19 +28,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-// iOS: no player yet (AVPlayer is phase 4). The handler is created eagerly at Koin start and injected
-// by most view models, so it can't be TODO(): it reports an empty, idle player and ignores commands.
+// iOS: the player is AVPlayer (AvPlayerAdapter), but the handler around it isn't ported yet (4.2).
+// The handler is created eagerly at Koin start and injected by most view models, so it can't be
+// TODO(): it reports an empty, idle state and ignores commands.
 actual fun createMediaServiceHandler(
     dataStoreManager: DataStoreManager,
     songRepository: SongRepository,
     streamRepository: StreamRepository,
     localPlaylistRepository: LocalPlaylistRepository,
     coroutineScope: CoroutineScope,
-): MediaPlayerHandler = IdleMediaPlayerHandler()
+): MediaPlayerHandler = IdleMediaPlayerHandler(AvPlayerAdapter(streamRepositoryResolver(streamRepository, dataStoreManager)))
 
-/** Phase 4 replaces this with the AVPlayer handler. Every command is logged and dropped. */
-private class IdleMediaPlayerHandler : MediaPlayerHandler {
-    override val player: MediaPlayerInterface = IdlePlayer()
+/** 4.2 replaces this with the real handler. Every command is logged and dropped. */
+private class IdleMediaPlayerHandler(
+    override val player: MediaPlayerInterface,
+) : MediaPlayerHandler {
 
     override val simpleMediaState: StateFlow<SimpleMediaState> = MutableStateFlow(SimpleMediaState.Initial)
     override val nowPlaying: StateFlow<GenericMediaItem?> = MutableStateFlow(null)
@@ -163,95 +165,4 @@ private class IdleMediaPlayerHandler : MediaPlayerHandler {
     private companion object {
         const val TAG = "IdleMediaPlayerHandler"
     }
-}
-
-/** An empty player that never plays. */
-private class IdlePlayer : MediaPlayerInterface {
-    override fun play() {}
-
-    override fun pause() {}
-
-    override fun stop() {}
-
-    override fun seekTo(positionMs: Long) {}
-
-    override fun seekTo(
-        mediaItemIndex: Int,
-        positionMs: Long,
-    ) {}
-
-    override fun seekBack() {}
-
-    override fun seekForward() {}
-
-    override fun seekToNext() {}
-
-    override fun seekToPrevious() {}
-
-    override fun seekToPreviousMediaItem() {}
-
-    override fun prepare() {}
-
-    override fun setMediaItem(mediaItem: GenericMediaItem) {}
-
-    override fun addMediaItem(mediaItem: GenericMediaItem) {}
-
-    override fun addMediaItem(
-        index: Int,
-        mediaItem: GenericMediaItem,
-    ) {}
-
-    override fun removeMediaItem(index: Int) {}
-
-    override fun moveMediaItem(
-        fromIndex: Int,
-        toIndex: Int,
-    ) {}
-
-    override fun clearMediaItems() {}
-
-    override fun replaceMediaItem(
-        index: Int,
-        mediaItem: GenericMediaItem,
-    ) {}
-
-    override fun getMediaItemAt(index: Int): GenericMediaItem? = null
-
-    override fun getCurrentMediaTimeLine(): List<GenericMediaItem> = emptyList()
-
-    override fun getUnshuffledIndex(shuffledIndex: Int): Int = shuffledIndex
-
-    override val isPlaying: Boolean = false
-    override val currentPosition: Long = 0L
-    override val duration: Long = 0L
-    override val bufferedPosition: Long = 0L
-    override val bufferedPercentage: Int = 0
-    override val currentMediaItem: GenericMediaItem? = null
-    override val currentMediaItemIndex: Int = 0
-    override val mediaItemCount: Int = 0
-    override val contentPosition: Long = 0L
-
-    // Media3's Player.STATE_IDLE.
-    override val playbackState: Int = 1
-
-    override fun hasNextMediaItem(): Boolean = false
-
-    override fun hasPreviousMediaItem(): Boolean = false
-
-    override var shuffleModeEnabled: Boolean = false
-    override var repeatMode: Int = 0
-    override var playWhenReady: Boolean = false
-    override var playbackParameters: GenericPlaybackParameters = GenericPlaybackParameters()
-    override val audioSessionId: Int = 0
-    override var volume: Float = 1f
-    override var sleepFadeFactor: Float = 1f
-    override var crossfadeSuppressed: Boolean = false
-    override var albumTrackIds: Set<String> = emptySet()
-    override var skipSilenceEnabled: Boolean = false
-
-    override fun addListener(listener: MediaPlayerListener) {}
-
-    override fun removeListener(listener: MediaPlayerListener) {}
-
-    override fun release() {}
 }

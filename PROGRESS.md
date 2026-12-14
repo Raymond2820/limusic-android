@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 4 (playback)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView; a stream self-test resolves a song's AAC URL and AVFoundation calls it playable
+- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView; a stream self-test resolves a song's AAC URL and AVFoundation calls it playable; `AvPlayerAdapter` (AVPlayer) plays, pauses and seeks in a self-test, but the handler doesn't drive it yet (UI play buttons still do nothing)
 - In progress: nothing
 
 ## Next up
@@ -50,7 +50,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 3.3 A playable stream URL is logged for a test song
 
 ### Phase 4: playback
-- [ ] 4.1 AVPlayer implementation of `MediaPlayerInterface`: play, pause, seek
+- [x] 4.1 AVPlayer implementation of `MediaPlayerInterface`: play, pause, seek
 - [ ] 4.2 Queue, next/previous, wired into the media service handler
 - [ ] 4.3 AVAudioSession (playback) + Background Modes: Audio
 - [ ] 4.4 Lock screen: MPNowPlayingInfoCenter + MPRemoteCommandCenter
@@ -86,11 +86,14 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - iOS-only tests: `./gradlew :kotlinYtmusicScraper:iosSimulatorArm64Test` (src/iosTest, e.g. QuickJsIosTest). No network.
 - PoToken self-test: `SIMCTL_CHILD_LIMUSIC_SELFTEST_POT=1 xcrun simctl launch --console-pty booted com.raymond.limusic` mints a pair 3 s after start (iOS Extractor.init) and logs `PoToken self-test: ...` to app.log (Application Support/logs). No `timeout` on macOS: wrap with `perl -e 'alarm 45; exec @ARGV'`. Extend the same hook for 3.3.
 - Stream self-test (3.3): `SIMCTL_CHILD_LIMUSIC_SELFTEST_STREAM=1` (or `=<videoId>`) runs composeApp iosMain `StreamSelfTest.kt` 3 s after start: `StreamRepository.getStream` as the player calls it, then a 4 KB GET (expects HTTP 200 + `ftyp`) and an `AVURLAsset` playable check. app.log gets `Stream self-test: PLAYABLE (...)`, plus the full URL in debug builds. Reuse it to check stream changes before 4.1 lands.
+- AVPlayer (4.1): `AvPlayerAdapter` in core/data iosMain `mediaservice/AvPlayerAdapter.kt`, given a `StreamUrlResolver` (`streamRepositoryResolver`: fresh saved format URL unless 403, else getStream; "Video"-prefixed ids play audio; `file:` URIs pass through). It keeps the playlist itself (index, simple shuffle order, repeat modes, auto-advance) and resolves an entry only when it becomes current. Main thread only; state/playing/loading come from a 250 ms poll. A failed item is re-resolved once (`invalidateFormat`), then reported as PlayerError. `IdleMediaPlayerHandler.player` is now this adapter; 4.2 replaces the idle handler around it.
+- Player self-test: `SIMCTL_CHILD_LIMUSIC_SELFTEST_PLAYER=1` (or `=<videoId>`) runs composeApp iosMain `PlayerSelfTest.kt`: play, seek 60 s, pause, resume, seek to end-5 s; app.log gets `Player self-test: PASS/FAIL` and `avDiagnostics()` lines. Wrap the launch with `perl -e 'alarm 150; exec @ARGV'`.
 - Quick run check: install the built .app, `xcrun simctl launch --console-pty booted com.raymond.limusic`, and grep the output for `Uncaught Kotlin exception`.
 
 ## Known issues
 
-- AVURLAsset reports twice the real duration for googlevideo itag 140 (426 s for a 213 s song, 563 s for 281 s; 3.3). Phase 4 should take the length from the song's metadata (`lengthSeconds`), not from `AVPlayerItem.duration`, and check that seeking lands where it should.
+- AVFoundation reports twice the real duration for googlevideo itag 140 (item and audio track both say 426 s for a 213 s song; 3.3/4.1). `AvPlayerAdapter` takes the length from the URL's `dur` parameter and ends the item when the position reaches it ("reached dur" in app.log); AV's own end notification is the fallback for URLs without `dur`. AV time advances at 1x and seeks report the requested time, but nobody has listened yet: check by ear in 4.5 that a seek to 1:00 plays what YouTube plays at 1:00 and the song isn't cut short.
+- `AvPlayerAdapter` ignores pitch (only speed via `defaultRate`), crossfade, skip silence and EQ; `audioSessionId` is unset; no video.
 
 - In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and Settings > Check for updates says up to date. The update settings rows still show on iOS.
 
@@ -120,7 +123,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  1.7  discord, listenTogether, autoEqService: iOS targets only, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.8  core/data: iOS targets + Room KSP, iosMain actuals (Room/DataStore/files/device), shared migrations, Unicode/zip expect/actual for Spotify, java.* removed from commonMain; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.9  composeApp: iOS targets; java.*/String.format/CIO/Collator/BreakIterator/Bidi out of commonMain via okio, kotlinx-datetime and new expect/actuals; only missing actuals left on iOS; assembleDebug OK, host tests 75/76 (AppearanceTest fails on HEAD too)
 2026-12-14  1.10 composeApp: iosMain actuals for all ~65 expects (real where trivial, safe defaults elsewhere, TODO() only for backup/restore); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest, pre-existing)
@@ -130,3 +132,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  3.1  iOS Extractor: real cipher (FaradayCipherEngine/QuickJS on a 32 MB-stack NSThread), iOS-only WebM audio filter so AVPlayer gets AAC 141/140; iOS sim tests (QuickJsIosTest) + host tests + composeApp iOS compile + assembleDebug OK
 2026-12-14  3.2  iOS PoToken minter: WKWebView port of WebPoTokenMinter (bridge shim, CSP, Ktor), wired into iOS Extractor + env-gated self-test; sim mints session/video pair (IT 65-66 B, rejected class); iOS + host tests + assembleDebug OK
 2026-12-14  3.3  iOS stream self-test (env-gated, composeApp iosMain): getStream → HTTP 200 m4a + AVURLAsset playable for 2 songs (WEB_REMIX+PoToken, then VISIONOS after a pot 403); AVURLAsset duration doubled (Known issues); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
+2026-12-14  4.1  AvPlayerAdapter (AVPlayer, core/data iosMain) + stream resolver; own playlist/repeat/shuffle; duration from URL `dur`; env-gated player self-test PASS in sim (play, seek, pause, resume, end); data+composeApp iOS compile, assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
