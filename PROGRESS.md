@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 1 (iOS targets)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper, :lyricsService compile for iosArm64 + iosSimulatorArm64
+- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper, :lyricsService, :discord, :listenTogether, :autoEqService compile for iosArm64 + iosSimulatorArm64
 - In progress: nothing
 
 ## Next up
@@ -30,7 +30,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 1.3 lastfm
 - [x] 1.5 core/service/kotlinYtmusicScraper (needs common, domain, ktorExt; stub the iOS `Extractor` actual for now)
 - [x] 1.6 core/service/lyricsService (needs common, domain, ktorExt; stub romanization on iOS)
-- [ ] 1.7 core/service/discord, listenTogether, autoEqService (need common, ktorExt; discord also domain)
+- [x] 1.7 core/service/discord, listenTogether, autoEqService (need common, ktorExt; discord also domain)
 - [ ] 1.8 core/data (needs every module above; media3 is androidMain-only. Room + DataStore on iOS, stub the media service handler)
 - [ ] 1.9 composeApp (needs all of the above; media3/cast-empty are androidMain-only): replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
 - [ ] 1.10 composeApp: iOS actuals for every `expect`, stubbed
@@ -87,3 +87,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  1.3  lastfm: added iOS targets, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.5  kotlinYtmusicScraper: iOS targets; java.* replaced with okio/kotlin.time, asMap moved to androidMain, Extractor stubbed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.6  lyricsService: iOS targets, no-op iosMain actuals for PlatformRomanizer and RomanizationDictionaryPack; iOS + host tests + Android assembleDebug OK
+2026-12-14  1.7  discord, listenTogether, autoEqService: iOS targets only, no code changes needed; iOS + host tests + Android assembleDebug OK

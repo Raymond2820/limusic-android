@@ -13,6 +13,9 @@ kotlin {
         minSdk = 26
     }
 
+    iosArm64()
+    iosSimulatorArm64()
+
     sourceSets {
         commonMain {
             dependencies {
