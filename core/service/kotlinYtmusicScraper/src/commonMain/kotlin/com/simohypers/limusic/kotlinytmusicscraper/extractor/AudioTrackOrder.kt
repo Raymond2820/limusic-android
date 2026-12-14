@@ -53,3 +53,21 @@ internal fun <T> List<T>.keepBestAudioTrack(
     val best = filter(isAudio).minOfOrNull { audioTrackRank(url(it), preferredLanguage) } ?: return this
     return filter { !isAudio(it) || audioTrackRank(url(it), preferredLanguage) == best }
 }
+
+/**
+ * Whether this platform's player decodes WebM/Opus audio. ExoPlayer does; AVPlayer does not, so on
+ * iOS only the AAC `.m4a` formats (itag 141, 140, ...) may be offered to the player.
+ */
+internal expect val playsWebmAudio: Boolean
+
+/**
+ * Drops the WebM audio formats when [playsWebm] is false; video formats pass untouched. What is left
+ * of the audio is AAC, so the caller's highest-bitrate fallback lands on 141 (256 kbps) and then 140
+ * (128 kbps). A client that offers no AAC audio at all ends up with none, and the stream chain moves
+ * on to the next client as for any client without playable audio.
+ */
+internal fun <T> List<T>.playableAudio(
+    playsWebm: Boolean,
+    isAudio: (T) -> Boolean,
+    mimeType: (T) -> String,
+): List<T> = if (playsWebm) this else filterNot { isAudio(it) && mimeType(it).startsWith("audio/webm", ignoreCase = true) }

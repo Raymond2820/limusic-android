@@ -5,9 +5,9 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 ## Current state
 
-- Phase: 2 (the app launches)
+- Phase: 3 (streams)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback)
+- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS
 - In progress: nothing
 
 ## Next up
@@ -44,7 +44,8 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 2.3 Home, search and browse load, with images
 
 ### Phase 3: streams
-- [ ] 3.1 iOS `actual class Extractor` on top of the shared cipher / QuickJS code
+- [x] 3.1 iOS `actual class Extractor` on top of the shared cipher / QuickJS code
+  - AVPlayer can't play WebM/Opus, so on iOS stream selection must prefer the AAC .m4a formats (itag 141, then 140) and never choose WebM; Android keeps its current order. Done as an iOS-only filter: `playsWebmAudio` (expect/actual in extractor/AudioTrackOrder.kt, false on iOS) makes `playableAudio` drop `audio/webm` formats in YouTube.readyStreams, so StreamRepositoryImpl's wanted itag (251/250) is missing and its highest-bitrate fallback picks 141, then 140 (774 → its twin 141 directly). A client with no AAC audio counts as "no playable audio" and the chain tries the next client.
 - [ ] 3.2 PoToken minting with WKWebView (port of WebPoTokenMinter)
 - [ ] 3.3 A playable stream URL is logged for a test song
 
@@ -82,6 +83,7 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - iOS `Logger.d` goes nowhere visible (not console, not app.log); app.log only has info and up. Ktor request/response logging does reach `simctl launch --console-pty`.
 - Shared UI often uses `getPlatform() == Platform.Android` to mean "phone". SearchScreen now uses `!= Platform.Desktop`; others remain (SettingScreen, NowPlaying* player styles, ImmersiveShared/OutputSheet) and should get the same treatment when their phase comes up (mostly phase 4).
 - Home card subtitles that look clipped/shifted are basicMarquee mid-scroll (same on Android); they rest aligned after 3 runs.
+- iOS-only tests: `./gradlew :kotlinYtmusicScraper:iosSimulatorArm64Test` (src/iosTest, e.g. QuickJsIosTest). No network.
 - Quick run check: install the built .app, `xcrun simctl launch --console-pty booted com.raymond.limusic`, and grep the output for `Uncaught Kotlin exception`.
 
 ## Known issues
@@ -90,7 +92,7 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 - `createBrotliEncoder()` is now nullable; iOS returns null, so `brotli()` (called by Ytmusic and AppleMusicApi) registers nothing there and requests ask for gzip/deflate only.
 
-- `Extractor` on iOS (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt): `init`/`logIn`/`webPoTokenRefused` no-ops, `webPoTokens`/`liveHlsUrl` null (Ytmusic calls init/logIn at Koin start); only `cipher` is `TODO()`. Real impl is phase 3.1/3.2. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
+- `Extractor` on iOS (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt): `cipher` is the shared FaradayCipherEngine on a 32 MB-stack NSThread (`LargeStackThreadDispatcher`; player id saved in Caches/player_id.txt). `init`/`logIn` no-ops (no PipePipe on iOS), `webPoTokens` null and `webPoTokenRefused` no-op until 3.2, `liveHlsUrl` null (no PipePipe/BravePipe; live HLS still comes from the /player response). QuickJS on iOS reaches ~770 JS frames before its 8 MB guard raises a clean "stack overflow" (on a default 512 KB thread it dies with SIGBUS); whether that's deep enough for the real n-transform is checked in 3.3. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
 
 - Japanese/Chinese romanization on iOS returns null (no-op; core/service/lyricsService/src/iosMain/.../PlatformRomanizer.ios.kt). Not a TODO() crash, lines are left as is.
 
@@ -112,7 +114,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  1.3  lastfm: added iOS targets, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.5  kotlinYtmusicScraper: iOS targets; java.* replaced with okio/kotlin.time, asMap moved to androidMain, Extractor stubbed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.6  lyricsService: iOS targets, no-op iosMain actuals for PlatformRomanizer and RomanizationDictionaryPack; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.7  discord, listenTogether, autoEqService: iOS targets only, no code changes needed; iOS + host tests + Android assembleDebug OK
@@ -122,3 +123,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  2.1  iosApp: XcodeGen project (project.yml, SwiftUI shell), static ComposeApp framework, MainViewController placeholder; runs on iPhone 18 Pro sim, assembleDebug OK
 2026-12-14  2.2  iOS startup: startLimusic() starts Koin from iOSApp.init, MainViewController shows App(); idle media handler/download/cache, Brotli + Extractor no longer crash at start; Home loads in sim; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
 2026-12-14  2.3  search/browse verified via new XCUITest walkthrough (artist, album, playlist, mood load with images); Search mood grid 2 columns on iOS (was Android-only check); updater off on iOS (no banner); Home subtitle "misalignment" is marquee; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
+2026-12-14  3.1  iOS Extractor: real cipher (FaradayCipherEngine/QuickJS on a 32 MB-stack NSThread), iOS-only WebM audio filter so AVPlayer gets AAC 141/140; iOS sim tests (QuickJsIosTest) + host tests + composeApp iOS compile + assembleDebug OK
