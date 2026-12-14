@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 1 (iOS targets)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper, :lyricsService, :discord, :listenTogether, :autoEqService, :data compile for iosArm64 + iosSimulatorArm64; :composeApp has iOS targets, only missing `actual`s fail (1.10)
+- iOS build: every shared module, :composeApp included, compiles for iosSimulatorArm64
 - In progress: nothing
 
 ## Next up
@@ -33,7 +33,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 1.7 core/service/discord, listenTogether, autoEqService (need common, ktorExt; discord also domain)
 - [x] 1.8 core/data (needs every module above; media3 is androidMain-only. Room + DataStore on iOS, stub the media service handler)
 - [x] 1.9 composeApp (needs all of the above; media3/cast-empty are androidMain-only): replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
-- [ ] 1.10 composeApp: iOS actuals for every `expect`, stubbed
+- [x] 1.10 composeApp: iOS actuals for every `expect`, stubbed
 
 ### Phase 2: the app launches
 - [ ] 2.1 iosApp Xcode project showing the Compose UI via `ComposeUIViewController`
@@ -86,11 +86,18 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - iOS `isSeparableScript` / `isLeftToRight` (composeApp iosMain TextUnicode.ios.kt) approximate java's UnicodeScript / Bidi with code point ranges.
 - Pre-existing, not from the port: `:composeApp:testAndroidHostTest` has 1 failing test, AppearanceTest (expected DEFAULT, was TOKYO_NIGHT); fails on 64223cb3 too.
 
-<!-- Bugs or TODO() stubs that matter, with file paths. -->
+- composeApp iOS actuals (composeApp/src/iosMain/...), 1.10. Real: getPlatform, deviceSummary, copyToClipboard, openUrl, Bitmap encode/decode (Skia), getScreenSizeInfo, KeepScreenOn, getPackageName, getFileDir (Application Support), readPickedFile (okio path), pickedFileName, deleteFontFile.
+  `TODO()`: only `backupNative` / `restoreNative` (SettingsViewModel.ios.kt); both run in runCatching, so the user sees the "failed" toast.
+  Safe defaults, still to implement:
+  - Sign-in (5.1): `PlatformWebView` renders nothing; cookie manager returns ""; `freshYouTubeJar` returns null.
+  - Share/files (5.3/5.5): `shareUrl` no-op; `saveImageToDevice`/`shareImage` return false; file/folder/photo pickers report "cancelled" (null); `persistPickedImage`, `importFontFile`, `fileFontFamily` return null.
+  - Video (phase 4): `MediaPlayerView*` draw an empty Box; aspect ratio null; hasPicture false; `rememberIsInPipMode` false.
+  - Theme/UI: no dynamic colour (default light/dark); SystemBarAppearanceEffect, PlatformBackHandler (no swipe-back yet), KeepScreenBright, FullScreenRotationImmersive (callbacks only), HorizontalScrollBar are no-ops; `currentOrientation` UNSPECIFIED; `coverPreBlurTransformation` is identity (immersive cover not pre-blurred); `toReadableBitmap` returns the bitmap as is; `encodeQr` null.
+  - Device: `rememberDeviceVolumeController` null; `calculateDataFraction` null; `changeLanguageNative`, `pickAudioFilesNative` no-ops; notification and save-image permissions report granted.
+  - Out of scope: cast (none), QR camera (no camera, permission denied), EQ launcher no-op, updater (`downloadAndInstallApk` null, `preferredAbi` "").
 
 ## Log (last 10)
 
-2026-12-14  1.1  core/common: added iOS targets, replaced `synchronized` with expect/actual `withLock`; Android + iOS compile OK
 2026-12-14  1.2  core/domain: added iOS targets, import kotlinx.coroutines.IO in Resource.kt; Android + iOS compile, host tests OK
 2026-12-14  1.3  lastfm: blocked, depends on :ktorExt which has no iOS targets; reverted, reordered 1.4 before 1.3
 2026-12-14  1.4  ktorExt: iOS targets, Darwin engine, brotli stub; iOS + Android assembleDebug OK (module has no host tests)
@@ -100,3 +107,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  1.7  discord, listenTogether, autoEqService: iOS targets only, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.8  core/data: iOS targets + Room KSP, iosMain actuals (Room/DataStore/files/device), shared migrations, Unicode/zip expect/actual for Spotify, java.* removed from commonMain; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.9  composeApp: iOS targets; java.*/String.format/CIO/Collator/BreakIterator/Bidi out of commonMain via okio, kotlinx-datetime and new expect/actuals; only missing actuals left on iOS; assembleDebug OK, host tests 75/76 (AppearanceTest fails on HEAD too)
+2026-12-14  1.10 composeApp: iosMain actuals for all ~65 expects (real where trivial, safe defaults elsewhere, TODO() only for backup/restore); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest, pre-existing)
