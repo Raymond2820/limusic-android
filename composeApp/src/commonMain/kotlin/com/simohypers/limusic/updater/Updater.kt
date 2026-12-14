@@ -4,6 +4,7 @@ import com.simohypers.limusic.BuildKonfig
 import com.simohypers.limusic.common.AppIdentity
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.expect.downloadAndInstallApk
+import com.simohypers.limusic.expect.inAppUpdatesSupported
 import com.simohypers.limusic.expect.preferredAbi
 import com.simohypers.limusic.logger.Logger
 import com.simohypers.limusic.utils.VersionManager
@@ -121,6 +122,7 @@ object Updater {
 
     /** The newest release above this build that has an APK for this phone, or null. */
     suspend fun findUpdate(): AvailableUpdate? {
+        if (!inAppUpdatesSupported) return null
         val current = VersionManager.getVersionName()
         // Beta takes the highest of every release, prereleases included. Turned off on an RC, it
         // keeps that RC until a release passes it, as on desktop.

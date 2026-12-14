@@ -24,6 +24,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
+actual val inAppUpdatesSupported: Boolean = true
+
 actual fun preferredAbi(): String = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
 
 actual suspend fun downloadAndInstallApk(

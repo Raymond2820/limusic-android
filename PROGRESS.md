@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 2 (the app launches)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: every shared module compiles for iosSimulatorArm64; iosApp starts Koin and shows the real app (Home loads with images, no playback)
+- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback)
 - In progress: nothing
 
 ## Next up
@@ -41,8 +41,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
   - Bundle ID: `com.raymond.limusic`. Test on the iPhone 18 Pro simulator (iOS 27.2).
 - [x] 2.2 Koin and app startup on iOS; app opens in the simulator without crashing
   - Start Koin on iOS (iosMain helper called from iOSApp.swift `init`), then make `MainViewController` show `App()` instead of the placeholder.
-- [ ] 2.3 Home, search and browse load, with images
-  - Home already loads with images after 2.2. Check search, artist/album/playlist pages, and fix what breaks. Also: hide the "Version … is available / Update" banner on iOS (updater is out of scope), and card subtitles look misaligned on Home ("by   Pentatonix" clipped).
+- [x] 2.3 Home, search and browse load, with images
 
 ### Phase 3: streams
 - [ ] 3.1 iOS `actual class Extractor` on top of the shared cipher / QuickJS code
@@ -79,9 +78,15 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - iosApp: `cd iosApp && xcodegen generate`, then build/run the `iosApp` scheme (or `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath iosApp/build build`; install with `xcrun simctl install`). A pre-build script runs `:composeApp:embedAndSignAppleFrameworkForXcode`; the framework is static `ComposeApp`, linked with `-lsqlite3`. Entry point: `composeApp/src/iosMain/.../MainViewController.kt` (`ComposeUIViewController { App() }`). Deployment target iOS 17, iPhone only.
 - iOS startup: `startLimusic()` in composeApp iosMain `Startup.kt` (Swift: `StartupKt.startLimusic()` from `iOSApp.init`) does file logging, Last.fm keys and `startKoin` with an AppIdentity from NSBundle. Android's MainActivity first-run language/location migration isn't ported; DataStore defaults apply.
 - iOS `loadMediaService()` (core/data iosMain Loader.ios.kt) provides what Android's Media3ServiceModule provides to shared code: the `SERVICE_SCOPE` CoroutineScope, plus idle `DownloadHandler` and `CacheRepository`. Phase 4/5.4 replace the idle ones.
+- UI walkthrough (no Simulator window needed): `iosApp/iosAppUITests/WalkthroughUITests.swift` taps Home → search "Pentatonix" → artist, album (Albums filter), Home playlist, Chill mood, and attaches screenshots. Run `xcodebuild test ... -resultBundlePath iosApp/build/ui.xcresult` (full command in project.yml), then `xcrun xcresulttool export attachments --path iosApp/build/ui.xcresult --output-path <dir>`. Add steps there for later tasks. Wait ~8 s after a swipe before tapping: iOS fling momentum eats the first tap.
+- iOS `Logger.d` goes nowhere visible (not console, not app.log); app.log only has info and up. Ktor request/response logging does reach `simctl launch --console-pty`.
+- Shared UI often uses `getPlatform() == Platform.Android` to mean "phone". SearchScreen now uses `!= Platform.Desktop`; others remain (SettingScreen, NowPlaying* player styles, ImmersiveShared/OutputSheet) and should get the same treatment when their phase comes up (mostly phase 4).
+- Home card subtitles that look clipped/shifted are basicMarquee mid-scroll (same on Android); they rest aligned after 3 runs.
 - Quick run check: install the built .app, `xcrun simctl launch --console-pty booted com.raymond.limusic`, and grep the output for `Uncaught Kotlin exception`.
 
 ## Known issues
+
+- In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and Settings > Check for updates says up to date. The update settings rows still show on iOS.
 
 - `createBrotliEncoder()` is now nullable; iOS returns null, so `brotli()` (called by Ytmusic and AppleMusicApi) registers nothing there and requests ask for gzip/deflate only.
 
@@ -107,7 +112,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  1.4  ktorExt: iOS targets, Darwin engine, brotli stub; iOS + Android assembleDebug OK (module has no host tests)
 2026-12-14  1.3  lastfm: added iOS targets, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.5  kotlinYtmusicScraper: iOS targets; java.* replaced with okio/kotlin.time, asMap moved to androidMain, Extractor stubbed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.6  lyricsService: iOS targets, no-op iosMain actuals for PlatformRomanizer and RomanizationDictionaryPack; iOS + host tests + Android assembleDebug OK
@@ -117,3 +121,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  1.10 composeApp: iosMain actuals for all ~65 expects (real where trivial, safe defaults elsewhere, TODO() only for backup/restore); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest, pre-existing)
 2026-12-14  2.1  iosApp: XcodeGen project (project.yml, SwiftUI shell), static ComposeApp framework, MainViewController placeholder; runs on iPhone 18 Pro sim, assembleDebug OK
 2026-12-14  2.2  iOS startup: startLimusic() starts Koin from iOSApp.init, MainViewController shows App(); idle media handler/download/cache, Brotli + Extractor no longer crash at start; Home loads in sim; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
+2026-12-14  2.3  search/browse verified via new XCUITest walkthrough (artist, album, playlist, mood load with images); Search mood grid 2 columns on iOS (was Android-only check); updater off on iOS (no banner); Home subtitle "misalignment" is marquee; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)

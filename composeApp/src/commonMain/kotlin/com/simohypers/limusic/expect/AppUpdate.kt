@@ -1,5 +1,8 @@
 package com.simohypers.limusic.expect
 
+/** False where the APK updater can't run (iOS): no update is ever found, so no banner shows. */
+expect val inAppUpdatesSupported: Boolean
+
 /** The ABI this phone prefers, spelled as release APK names spell it ("arm64-v8a"). */
 expect fun preferredAbi(): String
 

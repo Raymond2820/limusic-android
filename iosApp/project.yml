@@ -36,3 +36,30 @@ targets:
         OTHER_LDFLAGS: "$(inherited) -framework ComposeApp -lsqlite3"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
+  # Headless UI walkthrough: taps through screens and attaches screenshots to the .xcresult.
+  # xcodebuild test -project iosApp.xcodeproj -scheme iosApp -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
+  #   -derivedDataPath build -resultBundlePath build/ui.xcresult
+  # xcrun xcresulttool export attachments --path build/ui.xcresult --output-path <dir>
+  iosAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - iosAppUITests
+    dependencies:
+      - target: iosApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.raymond.limusic.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: iosApp
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  iosApp:
+    build:
+      targets:
+        iosApp: all
+        iosAppUITests: [test]
+    test:
+      targets:
+        - iosAppUITests
