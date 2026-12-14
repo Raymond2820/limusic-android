@@ -5,9 +5,9 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 ## Current state
 
-- Phase: 3 (streams)
+- Phase: 4 (playback)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView
+- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView; a stream self-test resolves a song's AAC URL and AVFoundation calls it playable
 - In progress: nothing
 
 ## Next up
@@ -47,7 +47,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 3.1 iOS `actual class Extractor` on top of the shared cipher / QuickJS code
   - AVPlayer can't play WebM/Opus, so on iOS stream selection must prefer the AAC .m4a formats (itag 141, then 140) and never choose WebM; Android keeps its current order. Done as an iOS-only filter: `playsWebmAudio` (expect/actual in extractor/AudioTrackOrder.kt, false on iOS) makes `playableAudio` drop `audio/webm` formats in YouTube.readyStreams, so StreamRepositoryImpl's wanted itag (251/250) is missing and its highest-bitrate fallback picks 141, then 140 (774 → its twin 141 directly). A client with no AAC audio counts as "no playable audio" and the chain tries the next client.
 - [x] 3.2 PoToken minting with WKWebView (port of WebPoTokenMinter)
-- [ ] 3.3 A playable stream URL is logged for a test song
+- [x] 3.3 A playable stream URL is logged for a test song
 
 ### Phase 4: playback
 - [ ] 4.1 AVPlayer implementation of `MediaPlayerInterface`: play, pause, seek
@@ -85,17 +85,20 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - Home card subtitles that look clipped/shifted are basicMarquee mid-scroll (same on Android); they rest aligned after 3 runs.
 - iOS-only tests: `./gradlew :kotlinYtmusicScraper:iosSimulatorArm64Test` (src/iosTest, e.g. QuickJsIosTest). No network.
 - PoToken self-test: `SIMCTL_CHILD_LIMUSIC_SELFTEST_POT=1 xcrun simctl launch --console-pty booted com.raymond.limusic` mints a pair 3 s after start (iOS Extractor.init) and logs `PoToken self-test: ...` to app.log (Application Support/logs). No `timeout` on macOS: wrap with `perl -e 'alarm 45; exec @ARGV'`. Extend the same hook for 3.3.
+- Stream self-test (3.3): `SIMCTL_CHILD_LIMUSIC_SELFTEST_STREAM=1` (or `=<videoId>`) runs composeApp iosMain `StreamSelfTest.kt` 3 s after start: `StreamRepository.getStream` as the player calls it, then a 4 KB GET (expects HTTP 200 + `ftyp`) and an `AVURLAsset` playable check. app.log gets `Stream self-test: PLAYABLE (...)`, plus the full URL in debug builds. Reuse it to check stream changes before 4.1 lands.
 - Quick run check: install the built .app, `xcrun simctl launch --console-pty booted com.raymond.limusic`, and grep the output for `Uncaught Kotlin exception`.
 
 ## Known issues
+
+- AVURLAsset reports twice the real duration for googlevideo itag 140 (426 s for a 213 s song, 563 s for 281 s; 3.3). Phase 4 should take the length from the song's metadata (`lengthSeconds`), not from `AVPlayerItem.duration`, and check that seeking lands where it should.
 
 - In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and Settings > Check for updates says up to date. The update settings rows still show on iOS.
 
 - `createBrotliEncoder()` is now nullable; iOS returns null, so `brotli()` (called by Ytmusic and AppleMusicApi) registers nothing there and requests ask for gzip/deflate only.
 
-- `Extractor` on iOS (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt): `cipher` is the shared FaradayCipherEngine on a 32 MB-stack NSThread (`LargeStackThreadDispatcher`; player id saved in Caches/player_id.txt). `logIn` no-op (no PipePipe on iOS), `liveHlsUrl` null (no PipePipe/BravePipe; live HLS still comes from the /player response). QuickJS on iOS reaches ~770 JS frames before its 8 MB guard raises a clean "stack overflow" (on a default 512 KB thread it dies with SIGBUS); whether that's deep enough for the real n-transform is checked in 3.3. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
+- `Extractor` on iOS (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt): `cipher` is the shared FaradayCipherEngine on a 32 MB-stack NSThread (`LargeStackThreadDispatcher`; player id saved in Caches/player_id.txt). `logIn` no-op (no PipePipe on iOS), `liveHlsUrl` null (no PipePipe/BravePipe; live HLS still comes from the /player response). QuickJS on iOS reaches ~770 JS frames before its 8 MB guard raises a clean "stack overflow" (on a default 512 KB thread it dies with SIGBUS); that is deep enough: in 3.3 the real n-transform ran and googlevideo served the WEB_REMIX URL. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
 
-- PoTokens on iOS (iosMain `WebPoTokenMinter.ios.kt`, a copy of the Android minter with WKWebView + Ktor plumbing; keep the two in step). In the simulator every bootstrap's integrity token is 65-66 bytes, just over the 64-byte accepted class, so all 8 re-rolls run (~4 s on a new session) and a rejected-class token is used. Whether googlevideo accepts its `pot` is for 3.3; if not, the VISIONOS/TV fallbacks still answer. Not yet tried on a real iPhone (4.5). The view is added invisibly to the key window so WebKit doesn't throttle setInterval; a CSP meta tag stands in for Android's blockNetworkLoads.
+- PoTokens on iOS (iosMain `WebPoTokenMinter.ios.kt`, a copy of the Android minter with WKWebView + Ktor plumbing; keep the two in step). In the simulator every bootstrap's integrity token is 65-66 bytes, just over the 64-byte accepted class, so all 8 re-rolls run (~4 s on a new session) and a rejected-class token is used. 3.3: googlevideo accepted it on the first song (WEB_REMIX · PoToken, itag 140) but answered 403 on the next one; the minter re-rolled and VISIONOS played it, so the fallback chain works. Expect WEB_REMIX to come and go in the simulator. Not yet tried on a real iPhone (4.5). The view is added invisibly to the key window so WebKit doesn't throttle setInterval; a CSP meta tag stands in for Android's blockNetworkLoads.
 
 - Japanese/Chinese romanization on iOS returns null (no-op; core/service/lyricsService/src/iosMain/.../PlatformRomanizer.ios.kt). Not a TODO() crash, lines are left as is.
 
@@ -117,7 +120,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  1.6  lyricsService: iOS targets, no-op iosMain actuals for PlatformRomanizer and RomanizationDictionaryPack; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.7  discord, listenTogether, autoEqService: iOS targets only, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.8  core/data: iOS targets + Room KSP, iosMain actuals (Room/DataStore/files/device), shared migrations, Unicode/zip expect/actual for Spotify, java.* removed from commonMain; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.9  composeApp: iOS targets; java.*/String.format/CIO/Collator/BreakIterator/Bidi out of commonMain via okio, kotlinx-datetime and new expect/actuals; only missing actuals left on iOS; assembleDebug OK, host tests 75/76 (AppearanceTest fails on HEAD too)
@@ -127,3 +129,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  2.3  search/browse verified via new XCUITest walkthrough (artist, album, playlist, mood load with images); Search mood grid 2 columns on iOS (was Android-only check); updater off on iOS (no banner); Home subtitle "misalignment" is marquee; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
 2026-12-14  3.1  iOS Extractor: real cipher (FaradayCipherEngine/QuickJS on a 32 MB-stack NSThread), iOS-only WebM audio filter so AVPlayer gets AAC 141/140; iOS sim tests (QuickJsIosTest) + host tests + composeApp iOS compile + assembleDebug OK
 2026-12-14  3.2  iOS PoToken minter: WKWebView port of WebPoTokenMinter (bridge shim, CSP, Ktor), wired into iOS Extractor + env-gated self-test; sim mints session/video pair (IT 65-66 B, rejected class); iOS + host tests + assembleDebug OK
+2026-12-14  3.3  iOS stream self-test (env-gated, composeApp iosMain): getStream → HTTP 200 m4a + AVURLAsset playable for 2 songs (WEB_REMIX+PoToken, then VISIONOS after a pot 403); AVURLAsset duration doubled (Known issues); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
