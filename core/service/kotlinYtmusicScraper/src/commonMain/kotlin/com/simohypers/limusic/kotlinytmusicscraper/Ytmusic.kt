@@ -287,7 +287,7 @@ class Ytmusic {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.w(TAG, "HLS playlist fetch failed: ${e.javaClass.simpleName}")
+            Logger.w(TAG, "HLS playlist fetch failed: ${e::class.simpleName}")
             null
         }
 
@@ -320,7 +320,7 @@ class Ytmusic {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.w(TAG, "$client stream probe got no answer: ${e.javaClass.simpleName} ${e.message?.substringBefore('?')}")
+            Logger.w(TAG, "$client stream probe got no answer: ${e::class.simpleName} ${e.message?.substringBefore('?')}")
             null
         }
 
@@ -1253,3 +1253,5 @@ class Ytmusic {
 expect fun getCountry(): String
 
 expect fun getLanguage(): String
+/** True when [e] means the request never left the device: no route, refused, or the host did not resolve. */
+expect fun isConnectFailure(e: Throwable): Boolean

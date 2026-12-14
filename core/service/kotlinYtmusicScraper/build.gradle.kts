@@ -24,6 +24,9 @@ kotlin {
         withHostTest {}
     }
 
+    iosArm64()
+    iosSimulatorArm64()
+
     dependencies {
         implementation(platform(libs.koin.bom))
     }

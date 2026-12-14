@@ -237,7 +237,7 @@ class YouTube {
         } catch (e: ResponseException) {
             throw CommentsRequestException(e.response.status.value, sent = true)
         } catch (e: Exception) {
-            val neverLeft = e is ConnectTimeoutException || e is java.net.ConnectException || e is java.net.UnknownHostException
+            val neverLeft = e is ConnectTimeoutException || isConnectFailure(e)
             throw CommentsRequestException(null, sent = !neverLeft, e::class.simpleName)
         }
 
@@ -1621,7 +1621,7 @@ class YouTube {
         // mobile data a timed-out probe of WEB_REMIX's stream left the anonymous fallbacks' bot
         // check as the verdict, and that paused every download.
         if (probeUnanswered && !streamRefused) {
-            throw lastError ?: java.io.IOException("No answer from googlevideo for $videoId")
+            throw lastError ?: okio.IOException("No answer from googlevideo for $videoId")
         }
         // Some networks get every file URL cut off after its first MiB, from every client, while the
         // same audio streams whole as HLS segments (#802).

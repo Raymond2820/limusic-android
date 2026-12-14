@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 1 (iOS targets)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: :common, :domain, :ktorExt, :lastfm compile for iosArm64 + iosSimulatorArm64
+- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper compile for iosArm64 + iosSimulatorArm64
 - In progress: nothing
 
 ## Next up
@@ -28,7 +28,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 1.2 core/domain
 - [x] 1.4 core/service/ktorExt (Darwin engine for iOS; no project deps, so it goes first)
 - [x] 1.3 lastfm
-- [ ] 1.5 core/service/kotlinYtmusicScraper (needs common, domain, ktorExt; stub the iOS `Extractor` actual for now)
+- [x] 1.5 core/service/kotlinYtmusicScraper (needs common, domain, ktorExt; stub the iOS `Extractor` actual for now)
 - [ ] 1.6 core/service/lyricsService (needs common, domain, ktorExt; stub romanization on iOS)
 - [ ] 1.7 core/service/discord, listenTogether, autoEqService (need common, ktorExt; discord also domain)
 - [ ] 1.8 core/data (needs every module above; media3 is androidMain-only. Room + DataStore on iOS, stub the media service handler)
@@ -72,6 +72,8 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 - `createBrotliEncoder()` on iOS is `TODO()` (core/service/ktorExt/src/iosMain/.../BrotliEncoder.ios.kt). Nothing calls `brotli()` today; Darwin decodes br itself.
 
+- `Extractor` on iOS is all `TODO()` (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt); real impl is phase 3.1/3.2. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
+
 <!-- Bugs or TODO() stubs that matter, with file paths. -->
 
 ## Log (last 10)
@@ -81,3 +83,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  1.3  lastfm: blocked, depends on :ktorExt which has no iOS targets; reverted, reordered 1.4 before 1.3
 2026-12-14  1.4  ktorExt: iOS targets, Darwin engine, brotli stub; iOS + Android assembleDebug OK (module has no host tests)
 2026-12-14  1.3  lastfm: added iOS targets, no code changes needed; iOS + host tests + Android assembleDebug OK
+2026-12-14  1.5  kotlinYtmusicScraper: iOS targets; java.* replaced with okio/kotlin.time, asMap moved to androidMain, Extractor stubbed; iOS + host tests + Android assembleDebug OK
