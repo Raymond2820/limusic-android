@@ -7,28 +7,38 @@ import com.simohypers.limusic.ktorext.getEngine
 import com.simohypers.limusic.logger.Logger
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import platform.Foundation.NSCachesDirectory
+import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSThread
 import platform.Foundation.NSUserDomainMask
 import kotlin.coroutines.CoroutineContext
 
 private const val TAG = "Extractor"
+private const val SELFTEST_VIDEO_ID = "dQw4w9WgXcQ"
+private const val SELFTEST_VISITOR_DATA = "CgtzZWxmdGVzdHBvdA%3D%3D"
 private const val JS_THREAD_STACK_BYTES: ULong = 33_554_432UL // 32 MB, as on Android
 
 /**
  * iOS has neither PipePipe nor BravePipe, so this is only what YouTube.player's own stream chain
- * needs: the on-device cipher. [init]/[logIn] have nothing to set up, live HLS comes from the
- * `/player` response itself, and PoTokens are phase 3.2 (until then the web client is skipped for
- * the fallback clients).
+ * needs: the on-device cipher and PoTokens ([WebPoTokenMinter], in a hidden WKWebView). [logIn] has
+ * nothing to set up, and live HLS comes from the `/player` response itself.
  */
 actual class Extractor {
-    actual fun init() {}
+    private val poTokenMinter by lazy { WebPoTokenMinter() }
+
+    actual fun init() {
+        if (NSProcessInfo.processInfo.environment["LIMUSIC_SELFTEST_POT"] != null) selfTestPoToken()
+    }
 
     actual fun logIn(cookie: String?) {}
 
@@ -49,9 +59,22 @@ actual class Extractor {
     actual suspend fun webPoTokens(
         videoId: String,
         visitorData: String,
-    ): WebPoTokens? = null
+    ): WebPoTokens? = poTokenMinter.tokens(videoId, visitorData)
 
-    actual fun webPoTokenRefused() {}
+    actual fun webPoTokenRefused() = poTokenMinter.refused()
+
+    /**
+     * Mints a pair for a fixed song and logs it, so the minter can be checked before playback
+     * exists: `SIMCTL_CHILD_LIMUSIC_SELFTEST_POT=1 xcrun simctl launch booted com.raymond.limusic`.
+     */
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun selfTestPoToken() {
+        GlobalScope.launch {
+            delay(3_000) // let the first window come up
+            val tokens = webPoTokens(SELFTEST_VIDEO_ID, SELFTEST_VISITOR_DATA)
+            Logger.i(TAG, "PoToken self-test: ${tokens?.let { "session ${it.session.length} chars, video ${it.video.length} chars" } ?: "no tokens"}")
+        }
+    }
 
     actual fun liveHlsUrl(videoId: String): String? = null
 }
