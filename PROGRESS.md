@@ -37,6 +37,8 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 
 ### Phase 2: the app launches
 - [ ] 2.1 iosApp Xcode project showing the Compose UI via `ComposeUIViewController`
+  - Use XcodeGen: write `iosApp/project.yml`, run `xcodegen generate` (installed via Homebrew). Keep the generated `.xcodeproj` out of git (add it to .gitignore).
+  - Bundle ID: `com.raymond.limusic`. Test on the iPhone 18 Pro simulator (iOS 27.2).
 - [ ] 2.2 Koin and app startup on iOS; app opens in the simulator without crashing
 - [ ] 2.3 Home, search and browse load, with images
 
