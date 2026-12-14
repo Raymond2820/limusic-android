@@ -26,8 +26,8 @@ Add `iosArm64()` + `iosSimulatorArm64()`, replace Java-only APIs in commonMain, 
 Done when: the module compiles for iosSimulatorArm64 AND the Android build still passes.
 - [x] 1.1 core/common
 - [x] 1.2 core/domain
-- [ ] 1.3 lastfm
-- [ ] 1.4 core/service/ktorExt (Darwin engine for iOS)
+- [ ] 1.4 core/service/ktorExt (Darwin engine for iOS). Do this BEFORE 1.3
+- [ ] 1.3 lastfm (needs 1.4: it uses `getEngine()` from :ktorExt; no other Java APIs found)
 - [ ] 1.5 core/service/kotlinYtmusicScraper (stub the iOS `Extractor` actual for now)
 - [ ] 1.6 core/service/lyricsService (stub romanization on iOS)
 - [ ] 1.7 core/service/discord, listenTogether, autoEqService
@@ -70,9 +70,12 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Known issues
 
+- Any module that depends on `:ktorExt` can't add iOS targets until 1.4 is done: Gradle fails KMP dependency resolution for every task, Android included.
+
 <!-- Bugs or TODO() stubs that matter, with file paths. -->
 
 ## Log (last 10)
 
 2026-12-14  1.1  core/common: added iOS targets, replaced `synchronized` with expect/actual `withLock`; Android + iOS compile OK
 2026-12-14  1.2  core/domain: added iOS targets, import kotlinx.coroutines.IO in Resource.kt; Android + iOS compile, host tests OK
+2026-12-14  1.3  lastfm: blocked, depends on :ktorExt which has no iOS targets; reverted, reordered 1.4 before 1.3
