@@ -1,0 +1,42 @@
+package com.simohypers.limusic
+
+import com.simohypers.limusic.common.AppIdentity
+import com.simohypers.limusic.data.di.loader.loadAllModules
+import com.simohypers.limusic.di.viewModelModule
+import com.simohypers.limusic.lastfm.configLastfm
+import com.simohypers.limusic.logger.Logger
+import org.koin.core.context.loadKoinModules
+import org.koin.core.context.startKoin
+import org.koin.mp.KoinPlatformTools
+import platform.Foundation.NSBundle
+import platform.UIKit.UIDevice
+import kotlin.experimental.ExperimentalNativeApi
+
+/**
+ * The iOS counterpart of LimusicApplication.onCreate: file logging, Last.fm keys and Koin.
+ * Called once from iOSApp.swift's `init`, before the first ComposeUIViewController.
+ */
+@OptIn(ExperimentalNativeApi::class)
+fun startLimusic() {
+    if (KoinPlatformTools.defaultContext().getOrNull() != null) return
+    val bundle = NSBundle.mainBundle
+    val bundleId = bundle.bundleIdentifier ?: "com.raymond.limusic"
+    val versionName = bundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: BuildKonfig.versionName
+    val isDebug = kotlin.native.Platform.isDebugBinary
+
+    Logger.enableFileLogging("${appSupportDir()}/logs")
+    Logger.i("App", "started $versionName${if (isDebug) " (debug build)" else ""} on iOS")
+    configLastfm(BuildKonfig.lastfmApiKey, BuildKonfig.lastfmSecret)
+    startKoin {
+        loadAllModules(
+            AppIdentity(
+                applicationId = bundleId,
+                versionName = versionName,
+                platform = "iOS ${UIDevice.currentDevice.systemVersion}",
+                isDevBuild = isDebug,
+                lyricsServer = if (isDebug) BuildKonfig.lyricsServer else "",
+            ),
+        )
+        loadKoinModules(viewModelModule)
+    }
+}

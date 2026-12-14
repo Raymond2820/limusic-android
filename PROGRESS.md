@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 2 (the app launches)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: every shared module compiles for iosSimulatorArm64; iosApp builds and launches in the simulator (placeholder screen)
+- iOS build: every shared module compiles for iosSimulatorArm64; iosApp starts Koin and shows the real app (Home loads with images, no playback)
 - In progress: nothing
 
 ## Next up
@@ -39,9 +39,10 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 2.1 iosApp Xcode project showing the Compose UI via `ComposeUIViewController`
   - Use XcodeGen: write `iosApp/project.yml`, run `xcodegen generate` (installed via Homebrew). Keep the generated `.xcodeproj` out of git (add it to .gitignore).
   - Bundle ID: `com.raymond.limusic`. Test on the iPhone 18 Pro simulator (iOS 27.2).
-- [ ] 2.2 Koin and app startup on iOS; app opens in the simulator without crashing
+- [x] 2.2 Koin and app startup on iOS; app opens in the simulator without crashing
   - Start Koin on iOS (iosMain helper called from iOSApp.swift `init`), then make `MainViewController` show `App()` instead of the placeholder.
 - [ ] 2.3 Home, search and browse load, with images
+  - Home already loads with images after 2.2. Check search, artist/album/playlist pages, and fix what breaks. Also: hide the "Version … is available / Update" banner on iOS (updater is out of scope), and card subtitles look misaligned on Home ("by   Pentatonix" clipped).
 
 ### Phase 3: streams
 - [ ] 3.1 iOS `actual class Extractor` on top of the shared cipher / QuickJS code
@@ -75,17 +76,20 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - `:common`'s inline `withLock` is built for JVM 21 and can't be inlined into composeApp (JVM 17); use something else there (NetworkFirstInterceptor uses a MutableStateFlow set).
 - `Dispatchers.IO` in commonMain needs `import kotlinx.coroutines.IO` (Native). Module `:domain` is dir core/domain.
 
-- iosApp: `cd iosApp && xcodegen generate`, then build/run the `iosApp` scheme (or `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath iosApp/build build`; install with `xcrun simctl install`). A pre-build script runs `:composeApp:embedAndSignAppleFrameworkForXcode`; the framework is static `ComposeApp`, linked with `-lsqlite3`. Entry point: `composeApp/src/iosMain/.../MainViewController.kt` (currently a themed placeholder showing app_name, since `App()` needs Koin). Deployment target iOS 17, iPhone only.
+- iosApp: `cd iosApp && xcodegen generate`, then build/run the `iosApp` scheme (or `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath iosApp/build build`; install with `xcrun simctl install`). A pre-build script runs `:composeApp:embedAndSignAppleFrameworkForXcode`; the framework is static `ComposeApp`, linked with `-lsqlite3`. Entry point: `composeApp/src/iosMain/.../MainViewController.kt` (`ComposeUIViewController { App() }`). Deployment target iOS 17, iPhone only.
+- iOS startup: `startLimusic()` in composeApp iosMain `Startup.kt` (Swift: `StartupKt.startLimusic()` from `iOSApp.init`) does file logging, Last.fm keys and `startKoin` with an AppIdentity from NSBundle. Android's MainActivity first-run language/location migration isn't ported; DataStore defaults apply.
+- iOS `loadMediaService()` (core/data iosMain Loader.ios.kt) provides what Android's Media3ServiceModule provides to shared code: the `SERVICE_SCOPE` CoroutineScope, plus idle `DownloadHandler` and `CacheRepository`. Phase 4/5.4 replace the idle ones.
+- Quick run check: install the built .app, `xcrun simctl launch --console-pty booted com.raymond.limusic`, and grep the output for `Uncaught Kotlin exception`.
 
 ## Known issues
 
-- `createBrotliEncoder()` on iOS is `TODO()` (core/service/ktorExt/src/iosMain/.../BrotliEncoder.ios.kt). Nothing calls `brotli()` today; Darwin decodes br itself.
+- `createBrotliEncoder()` is now nullable; iOS returns null, so `brotli()` (called by Ytmusic and AppleMusicApi) registers nothing there and requests ask for gzip/deflate only.
 
-- `Extractor` on iOS is all `TODO()` (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt); real impl is phase 3.1/3.2. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
+- `Extractor` on iOS (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt): `init`/`logIn`/`webPoTokenRefused` no-ops, `webPoTokens`/`liveHlsUrl` null (Ytmusic calls init/logIn at Koin start); only `cipher` is `TODO()`. Real impl is phase 3.1/3.2. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
 
 - Japanese/Chinese romanization on iOS returns null (no-op; core/service/lyricsService/src/iosMain/.../PlatformRomanizer.ios.kt). Not a TODO() crash, lines are left as is.
 
-- `:data` iOS stubs (core/data/src/iosMain/...): `createMediaServiceHandler` is `TODO()` (phase 4); `loadMediaService` is a no-op; proxy auth is a no-op; `getCookies` returns empty (phase 5.1); `unzipEntries` (Spotify export zip) is `TODO()` (5.5, okio `openZip` may do).
+- `:data` iOS stubs (core/data/src/iosMain/...): `createMediaServiceHandler` returns an idle handler + player (empty state, commands logged and dropped; phase 4); idle DownloadHandler/CacheRepository (see Notes); proxy auth is a no-op; `getCookies` returns empty (phase 5.1); `unzipEntries` (Spotify export zip) is `TODO()` (5.5, okio `openZip` may do).
 - SpotifyImport catches `okio.IOException`; on iOS Ktor's network errors are `kotlinx.io.IOException`, so those may be misclassified there. StreamRepositoryImpl now uses `kotlinx.io.IOException` (same class as java.io on Android).
 
 - iOS `isSeparableScript` / `isLeftToRight` (composeApp iosMain TextUnicode.ios.kt) approximate java's UnicodeScript / Bidi with code point ranges.
@@ -103,7 +107,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  1.3  lastfm: blocked, depends on :ktorExt which has no iOS targets; reverted, reordered 1.4 before 1.3
 2026-12-14  1.4  ktorExt: iOS targets, Darwin engine, brotli stub; iOS + Android assembleDebug OK (module has no host tests)
 2026-12-14  1.3  lastfm: added iOS targets, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.5  kotlinYtmusicScraper: iOS targets; java.* replaced with okio/kotlin.time, asMap moved to androidMain, Extractor stubbed; iOS + host tests + Android assembleDebug OK
@@ -113,3 +116,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  1.9  composeApp: iOS targets; java.*/String.format/CIO/Collator/BreakIterator/Bidi out of commonMain via okio, kotlinx-datetime and new expect/actuals; only missing actuals left on iOS; assembleDebug OK, host tests 75/76 (AppearanceTest fails on HEAD too)
 2026-12-14  1.10 composeApp: iosMain actuals for all ~65 expects (real where trivial, safe defaults elsewhere, TODO() only for backup/restore); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest, pre-existing)
 2026-12-14  2.1  iosApp: XcodeGen project (project.yml, SwiftUI shell), static ComposeApp framework, MainViewController placeholder; runs on iPhone 18 Pro sim, assembleDebug OK
+2026-12-14  2.2  iOS startup: startLimusic() starts Koin from iOSApp.init, MainViewController shows App(); idle media handler/download/cache, Brotli + Extractor no longer crash at start; Home loads in sim; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
