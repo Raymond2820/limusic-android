@@ -26,13 +26,13 @@ Add `iosArm64()` + `iosSimulatorArm64()`, replace Java-only APIs in commonMain, 
 Done when: the module compiles for iosSimulatorArm64 AND the Android build still passes.
 - [x] 1.1 core/common
 - [x] 1.2 core/domain
-- [ ] 1.4 core/service/ktorExt (Darwin engine for iOS). Do this BEFORE 1.3
+- [ ] 1.4 core/service/ktorExt (Darwin engine for iOS; no project deps, so it goes first)
 - [ ] 1.3 lastfm (needs 1.4: it uses `getEngine()` from :ktorExt; no other Java APIs found)
-- [ ] 1.5 core/service/kotlinYtmusicScraper (stub the iOS `Extractor` actual for now)
-- [ ] 1.6 core/service/lyricsService (stub romanization on iOS)
-- [ ] 1.7 core/service/discord, listenTogether, autoEqService
-- [ ] 1.8 core/data (Room + DataStore on iOS, stub the media service handler)
-- [ ] 1.9 composeApp: replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
+- [ ] 1.5 core/service/kotlinYtmusicScraper (needs common, domain, ktorExt; stub the iOS `Extractor` actual for now)
+- [ ] 1.6 core/service/lyricsService (needs common, domain, ktorExt; stub romanization on iOS)
+- [ ] 1.7 core/service/discord, listenTogether, autoEqService (need common, ktorExt; discord also domain)
+- [ ] 1.8 core/data (needs every module above; media3 is androidMain-only. Room + DataStore on iOS, stub the media service handler)
+- [ ] 1.9 composeApp (needs all of the above; media3/cast-empty are androidMain-only): replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
 - [ ] 1.10 composeApp: iOS actuals for every `expect`, stubbed
 
 ### Phase 2: the app launches
