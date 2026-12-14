@@ -29,3 +29,8 @@ sentry.properties
 /androidApp/cache/
 /lastfm/build/
 /lastfm-empty/build/
+
+# iOS (XcodeGen output)
+/iosApp/iosApp.xcodeproj/
+/iosApp/build/
+xcuserdata/

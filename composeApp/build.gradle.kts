@@ -44,8 +44,13 @@ kotlin {
             jvmTarget.set(JvmTarget.JVM_17)
         }
     }
-    iosArm64()
-    iosSimulatorArm64()
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.framework {
+            // Linked into iosApp (XcodeGen project) by embedAndSignAppleFrameworkForXcode.
+            baseName = "ComposeApp"
+            isStatic = true
+        }
+    }
 
     sourceSets {
         dependencies {
