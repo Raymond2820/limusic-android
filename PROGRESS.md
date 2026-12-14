@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 1 (iOS targets)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper compile for iosArm64 + iosSimulatorArm64
+- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper, :lyricsService compile for iosArm64 + iosSimulatorArm64
 - In progress: nothing
 
 ## Next up
@@ -29,7 +29,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 1.4 core/service/ktorExt (Darwin engine for iOS; no project deps, so it goes first)
 - [x] 1.3 lastfm
 - [x] 1.5 core/service/kotlinYtmusicScraper (needs common, domain, ktorExt; stub the iOS `Extractor` actual for now)
-- [ ] 1.6 core/service/lyricsService (needs common, domain, ktorExt; stub romanization on iOS)
+- [x] 1.6 core/service/lyricsService (needs common, domain, ktorExt; stub romanization on iOS)
 - [ ] 1.7 core/service/discord, listenTogether, autoEqService (need common, ktorExt; discord also domain)
 - [ ] 1.8 core/data (needs every module above; media3 is androidMain-only. Room + DataStore on iOS, stub the media service handler)
 - [ ] 1.9 composeApp (needs all of the above; media3/cast-empty are androidMain-only): replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
@@ -74,6 +74,8 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 - `Extractor` on iOS is all `TODO()` (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt); real impl is phase 3.1/3.2. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
 
+- Japanese/Chinese romanization on iOS returns null (no-op; core/service/lyricsService/src/iosMain/.../PlatformRomanizer.ios.kt). Not a TODO() crash, lines are left as is.
+
 <!-- Bugs or TODO() stubs that matter, with file paths. -->
 
 ## Log (last 10)
@@ -84,3 +86,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  1.4  ktorExt: iOS targets, Darwin engine, brotli stub; iOS + Android assembleDebug OK (module has no host tests)
 2026-12-14  1.3  lastfm: added iOS targets, no code changes needed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.5  kotlinYtmusicScraper: iOS targets; java.* replaced with okio/kotlin.time, asMap moved to androidMain, Extractor stubbed; iOS + host tests + Android assembleDebug OK
+2026-12-14  1.6  lyricsService: iOS targets, no-op iosMain actuals for PlatformRomanizer and RomanizationDictionaryPack; iOS + host tests + Android assembleDebug OK
