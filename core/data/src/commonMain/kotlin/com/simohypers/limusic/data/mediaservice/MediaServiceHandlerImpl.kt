@@ -6,13 +6,9 @@ import com.simohypers.limusic.domain.mediaservice.queue.learnTwin
 import com.simohypers.limusic.domain.mediaservice.Listen
 import com.simohypers.limusic.domain.mediaservice.WatchTime
 import kotlin.math.roundToInt
-import android.annotation.SuppressLint
-import android.app.ActivityManager
-import android.app.ActivityManager.RunningAppProcessInfo
-import android.content.Context
-import android.os.SystemClock
-import android.content.Intent
-import android.media.audiofx.AudioEffect
+import kotlin.concurrent.Volatile
+import kotlin.time.Clock
+import kotlinx.coroutines.IO
 import com.simohypers.limusic.common.Config.ALBUM_CLICK
 import com.simohypers.limusic.common.Config.PLAYLIST_CLICK
 import com.simohypers.limusic.common.Config.RADIO_CLICK
@@ -154,7 +150,6 @@ internal class MediaServiceHandlerImpl(
 ) : MediaPlayerHandler,
     MediaPlayerListener {
     private val backgroundScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val context: Context = getKoin().get()
     override val player: MediaPlayerInterface = getKoin().get()
 
     // Owns its socket and timing; this file only reports what the player does.
@@ -642,7 +637,7 @@ internal class MediaServiceHandlerImpl(
     private fun newPlay(videoId: String) {
         listen?.let { saveListen(it, it.flush()) }
         listen = Listen(videoId)
-        val now = SystemClock.elapsedRealtime()
+        val now = elapsedRealtimeMs()
         sendWatchTime(watch?.close(now))
         val w = WatchTime(now)
         watch = w
@@ -683,30 +678,14 @@ internal class MediaServiceHandlerImpl(
     private fun sendOpenEqualizerIntent() {
         // No local audio session to expose to an equalizer while casting (or before one exists).
         if (_castState.value.isRemote || player.audioSessionId == PlayerConstants.AUDIO_SESSION_ID_UNSET) return
-        context.sendBroadcast(
-            Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
-                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId)
-                putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
-                putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
-            },
-        )
+        sendEqualizerSessionBroadcast(open = true, audioSessionId = player.audioSessionId)
     }
 
     private fun sendCloseEqualizerIntent() {
         if (_castState.value.isRemote || player.audioSessionId == PlayerConstants.AUDIO_SESSION_ID_UNSET) return
-        context.sendBroadcast(
-            Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
-                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId)
-                // Mandatory per AudioEffect's javadoc, and missing from the pre-2.0.0 code this was
-                // restored from. AOSP's MusicFX returns early on a null package and closes sessions
-                // by package, so without it every CLOSE was ignored — and switching from the system
-                // equalizer back to the built-in one left both running until the track ended.
-                putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
-            },
-        )
+        sendEqualizerSessionBroadcast(open = false, audioSessionId = player.audioSessionId)
     }
 
-    @SuppressLint("PrivateResource")
     private fun updateNotification() {
         updateNotificationJob?.cancel()
         updateNotificationJob =
@@ -764,7 +743,7 @@ internal class MediaServiceHandlerImpl(
                                 pos = player.currentPosition / 1000.0,
                                 duration = player.duration / 1000.0,
                                 wall = tickIntervalMs / 1000.0,
-                                nowSecs = System.currentTimeMillis() / 1000,
+                                nowSecs = Clock.System.now().epochSeconds,
                             )
                         saveListen(it, secs)
                     }
@@ -1849,7 +1828,7 @@ internal class MediaServiceHandlerImpl(
             listen?.let { saveListen(it, it.flush()) }
             // A pause or the queue's end, not a rebuffer: report what was heard.
             if (!player.playWhenReady || player.playbackState == PlayerConstants.STATE_ENDED) {
-                sendWatchTime(watch?.pause(SystemClock.elapsedRealtime()))
+                sendWatchTime(watch?.pause(elapsedRealtimeMs()))
             }
         }
     }
@@ -2075,10 +2054,4 @@ internal class MediaServiceHandlerImpl(
         _castState.value = castState
     }
 
-}
-
-private fun isAppInForeground(): Boolean {
-    val appProcessInfo = RunningAppProcessInfo()
-    ActivityManager.getMyMemoryState(appProcessInfo)
-    return appProcessInfo.importance == RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 }

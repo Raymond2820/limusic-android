@@ -1,9 +1,12 @@
 package com.simohypers.limusic.data.di.loader
 
 import com.simohypers.limusic.common.Config.SERVICE_SCOPE
+import com.simohypers.limusic.data.mediaservice.AvPlayerAdapter
+import com.simohypers.limusic.data.mediaservice.streamRepositoryResolver
 import com.simohypers.limusic.domain.data.entities.SongEntity
 import com.simohypers.limusic.domain.data.model.download.DownloadQueue
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
+import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerInterface
 import com.simohypers.limusic.domain.repository.CacheRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,9 +18,9 @@ import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
 /**
- * The parts of Android's Media3ServiceModule that shared code injects: the service scope, the
- * download handler and the cache repository. No player or downloads yet (phases 4 and 5.4), so the
- * last two are idle.
+ * The parts of Android's Media3ServiceModule that shared code injects: the service scope, the player
+ * (AVPlayer), the download handler and the cache repository. No downloads yet (5.4), so the last two
+ * are idle.
  */
 actual fun loadMediaService() {
     loadKoinModules(
@@ -25,6 +28,8 @@ actual fun loadMediaService() {
             single<CoroutineScope>(qualifier = named(SERVICE_SCOPE), createdAtStart = true) {
                 CoroutineScope(Dispatchers.Main + SupervisorJob())
             }
+            // MediaServiceHandlerImpl asks Koin for it while Koin starts, on the main thread.
+            single<MediaPlayerInterface> { AvPlayerAdapter(streamRepositoryResolver(get(), get())) }
             single<DownloadHandler> { IdleDownloadHandler() }
             single<CacheRepository> { EmptyCacheRepository() }
         },

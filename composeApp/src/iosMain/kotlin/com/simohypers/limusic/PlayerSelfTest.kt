@@ -23,7 +23,7 @@ private const val ENV = "LIMUSIC_SELFTEST_PLAYER"
 private const val DEFAULT_VIDEO_ID = "dQw4w9WgXcQ"
 
 /**
- * Drives the AVPlayer adapter directly (the handler doesn't use it until 4.2): play, seek, pause,
+ * Drives the AVPlayer adapter directly, under the handler: play, seek, pause,
  * resume, then a seek near the end to see the song finish. Each step logs `Player self-test: ...`
  * to app.log and the run ends with PASS or FAIL.
  * `SIMCTL_CHILD_LIMUSIC_SELFTEST_PLAYER=1 xcrun simctl launch booted com.raymond.limusic` (or `=<videoId>`).

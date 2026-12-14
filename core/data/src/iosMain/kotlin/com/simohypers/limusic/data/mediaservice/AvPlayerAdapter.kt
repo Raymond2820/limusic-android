@@ -13,12 +13,14 @@ import com.simohypers.limusic.domain.extension.now
 import com.simohypers.limusic.logger.Logger
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.isActive
@@ -283,6 +285,34 @@ class AvPlayerAdapter(
         notifyTimeline()
     }
 
+    /**
+     * The handler mirrors its queue here on every change (autoplay appending, Play next, moves), so
+     * the song already loaded keeps playing when it is still the current one, as on Android
+     * (CrossfadeExoPlayerAdapter.setQueue). Otherwise, or with [reload], the current entry loads.
+     */
+    override fun setQueue(
+        items: List<GenericMediaItem>,
+        currentIndex: Int,
+        startPositionMs: Long,
+        reload: Boolean,
+        playWhenReady: Boolean?,
+    ) {
+        if (currentIndex !in items.indices) return
+        val playingId = loadedItem?.mediaId
+        this.items.clear()
+        this.items.addAll(items)
+        index = currentIndex
+        rebuildShuffle()
+        notifyTimeline()
+        if (reload || items[currentIndex].mediaId != playingId) {
+            moveTo(currentIndex, startPositionMs, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED, force = true)
+        } else {
+            // The same song, maybe as a new object (queue flags changed): keep load()'s identity check true.
+            loadedItem = items[currentIndex]
+        }
+        playWhenReady?.let { this.playWhenReady = it }
+    }
+
     override fun clearMediaItems() {
         items.clear()
         index = 0
@@ -520,8 +550,19 @@ class AvPlayerAdapter(
         poll()
         loadJob =
             scope.launch {
-                val url = runCatching { resolver.resolve(item, retry) }.onFailure { Logger.e(TAG, "resolve ${item.mediaId}: $it") }.getOrNull()
-                if (loadedItem != item) return@launch
+                val url =
+                    try {
+                        resolver.resolve(item, retry)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Logger.e(TAG, "resolve ${item.mediaId}: $e")
+                        null
+                    }
+                // A newer load (maybe of an equal item) cancelled this one; the repository may have
+                // swallowed the cancellation and returned null, which is not "no stream".
+                ensureActive()
+                if (loadedItem?.mediaId != item.mediaId) return@launch
                 resolving = false
                 val nsUrl = url?.let { NSURL.URLWithString(it) }
                 if (nsUrl == null) {
