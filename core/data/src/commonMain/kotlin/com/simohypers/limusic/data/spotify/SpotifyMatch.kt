@@ -1,7 +1,6 @@
 package com.simohypers.limusic.data.spotify
 
 import com.simohypers.limusic.kotlinytmusicscraper.models.SongItem
-import java.text.Normalizer
 import kotlin.math.abs
 
 // What each Spotify track is on YouTube Music: the scoring, the search query, and the order an
@@ -37,24 +36,18 @@ data class Answer(
     val candidates: List<Pick>,
 )
 
-private fun isMark(cp: Int): Boolean =
-    when (Character.getType(cp).toByte()) {
-        Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> true
-        else -> false
-    }
-
 /**
  * Lowercase, accents off, apostrophes gone ("don't" is "dont"), `&` as "and", anything else that
  * isn't a letter or digit as a space. Letters of every script survive.
  */
 internal fun norm(s: String): String {
     val out = StringBuilder(s.length)
-    Normalizer.normalize(s, Normalizer.Form.NFKD).codePoints().forEach { c ->
+    nfkd(s).forEachCodePoint { c ->
         when {
             isMark(c) -> {}
             c == '\''.code || c == 0x2019 || c == '`'.code -> {}
             c == '&'.code -> out.append(" and ")
-            Character.isLetterOrDigit(c) -> out.append(String(Character.toChars(c)).lowercase())
+            isLetterOrDigit(c) -> out.append(codePointToString(c).lowercase())
             else -> out.append(' ')
         }
     }
@@ -236,7 +229,7 @@ internal fun sorensenDice(
     if (x == y) return 1.0
     if (x.length < 2 || y.length < 2) return 0.0
     val grams = HashMap<String, Int>()
-    for (i in 0 until x.length - 1) grams.merge(x.substring(i, i + 2), 1, Int::plus)
+    for (i in 0 until x.length - 1) x.substring(i, i + 2).let { grams[it] = (grams[it] ?: 0) + 1 }
     var shared = 0
     for (i in 0 until y.length - 1) {
         val g = y.substring(i, i + 2)

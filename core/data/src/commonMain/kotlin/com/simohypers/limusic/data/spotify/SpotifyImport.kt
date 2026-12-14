@@ -16,10 +16,13 @@ import com.simohypers.limusic.kotlinytmusicscraper.models.Artist
 import com.simohypers.limusic.kotlinytmusicscraper.models.ArtistItem
 import com.simohypers.limusic.kotlinytmusicscraper.models.SongItem
 import com.simohypers.limusic.logger.Logger
+// `synchronized` is JVM-only; this is the same re-entrant lock on every platform.
+import com.simohypers.limusic.common.withLock as synchronized
 import io.ktor.client.plugins.ResponseException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +37,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlin.time.Clock
 import okio.IOException
 
 // Spotify import: match a Spotify library to YouTube Music and build the playlists. A port of
@@ -255,7 +259,7 @@ class SpotifyImport internal constructor(
     private var lastPicked: List<Int> = emptyList()
     private var gen = 0L
 
-    private fun now() = System.currentTimeMillis() / 1000
+    private fun now() = Clock.System.now().toEpochMilliseconds() / 1000
 
     // --- the job ---------------------------------------------------------------------------------
 
@@ -359,7 +363,7 @@ class SpotifyImport internal constructor(
         // Built and published under one lock, so a stale snapshot can't land on top of Stop's.
         synchronized(this) {
             val j = job?.takeIf { it.gen == g } ?: return
-            val t = System.currentTimeMillis()
+            val t = Clock.System.now().toEpochMilliseconds()
             if (!force && t - j.lastEmit < 250) return
             j.lastEmit = t
             _state.value = j.snapshot()
@@ -477,8 +481,8 @@ class SpotifyImport internal constructor(
             }
             g?.let { setWaiting(it, null) }
         }
-        val at = pacer.reserve(System.currentTimeMillis(), pacer.gap(write))
-        delay(at - System.currentTimeMillis())
+        val at = pacer.reserve(Clock.System.now().toEpochMilliseconds(), pacer.gap(write))
+        delay(at - Clock.System.now().toEpochMilliseconds())
         check()
         if (!write) {
             val (start, count) = spend(budget(), now())

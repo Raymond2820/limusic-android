@@ -22,6 +22,7 @@ import com.simohypers.limusic.kotlinytmusicscraper.models.YTItem
 import com.simohypers.limusic.kotlinytmusicscraper.pages.SearchResult
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn

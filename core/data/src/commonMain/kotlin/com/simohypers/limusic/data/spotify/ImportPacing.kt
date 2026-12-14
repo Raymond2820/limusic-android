@@ -1,5 +1,7 @@
 package com.simohypers.limusic.data.spotify
 
+import com.simohypers.limusic.common.withLock
+
 // Staying welcome on YouTube (desktop's import.rs, same numbers).
 //
 // Every request an import sends leaves from the user's own IP and, for the writes, from their own
@@ -33,27 +35,27 @@ internal class Pacer {
      * Take the next slot: `gap` after the last one, or `now` if that has passed. Time already spent
      * since the last request counts toward the gap.
      */
-    @Synchronized
     fun reserve(
         now: Long,
         gap: Long,
-    ): Long {
-        val at = last?.let { maxOf(it + gap, now) } ?: now
-        last = at
-        return at
-    }
+    ): Long =
+        withLock(this) {
+            val at = last?.let { maxOf(it + gap, now) } ?: now
+            last = at
+            at
+        }
 
     /** The gap before the next request, with the break folded in every [BREAK_EVERY]. */
-    @Synchronized
-    fun gap(write: Boolean): Long {
-        var gap = (if (write) WRITE_GAP_MS else SEARCH_GAP_MS).random()
-        if (sinceBreak >= BREAK_EVERY) {
-            sinceBreak = 0
-            gap += BREAK_MS.random()
+    fun gap(write: Boolean): Long =
+        withLock(this) {
+            var gap = (if (write) WRITE_GAP_MS else SEARCH_GAP_MS).random()
+            if (sinceBreak >= BREAK_EVERY) {
+                sinceBreak = 0
+                gap += BREAK_MS.random()
+            }
+            sinceBreak++
+            gap
         }
-        sinceBreak++
-        return gap
-    }
 }
 
 /** When the hourly search budget `(window start, searches)` frees up again, if it is spent. */

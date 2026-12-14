@@ -252,7 +252,7 @@ internal class StreamRepositoryImpl(
                     }
                 }.onFailure {
                     // Nothing came back (DNS, a dead socket, a timeout): the network's fault, not the song's.
-                    if (it is java.io.IOException) UnreachableStreams.mark(videoId) else UnreachableStreams.clear(videoId)
+                    if (it is kotlinx.io.IOException) UnreachableStreams.mark(videoId) else UnreachableStreams.clear(videoId)
                     if (it is PlayerRefusedException) {
                         PlaybackRefusals.record(videoId, it.reason ?: it.status)
                         if (it.isBotCheck) PlaybackRefusals.block(it.reason ?: it.status)

@@ -5,7 +5,8 @@ import platform.Foundation.NSRecursiveLock
 
 private val locks = AtomicReference<Map<Any, NSRecursiveLock>>(emptyMap())
 
-private fun lockFor(owner: Any): NSRecursiveLock {
+@PublishedApi
+internal fun lockFor(owner: Any): NSRecursiveLock {
     while (true) {
         val current = locks.value
         current[owner]?.let { return it }
@@ -14,7 +15,7 @@ private fun lockFor(owner: Any): NSRecursiveLock {
     }
 }
 
-internal actual inline fun <T> withLock(
+actual inline fun <T> withLock(
     lock: Any,
     block: () -> T,
 ): T {

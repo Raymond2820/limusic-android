@@ -8,6 +8,7 @@ import com.simohypers.limusic.domain.data.model.autoeq.AutoEqCurve
 import com.simohypers.limusic.domain.repository.AutoEqRepository
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import com.simohypers.limusic.autoeq.AutoEq
 import com.simohypers.limusic.autoeq.AutoEqIndexResult

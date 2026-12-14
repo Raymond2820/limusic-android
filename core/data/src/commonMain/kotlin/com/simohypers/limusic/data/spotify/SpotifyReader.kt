@@ -29,10 +29,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import java.io.ByteArrayInputStream
-import java.net.URI
-import java.net.URLDecoder
-import java.util.zip.ZipInputStream
+import io.ktor.http.Url
+import io.ktor.http.decodeURLPart
+import io.ktor.http.decodeURLQueryComponent
+import kotlin.concurrent.Volatile
 
 // Reading a Spotify library without Spotify's Web API (desktop's `src-tauri/src/spotify.rs`).
 //
@@ -126,9 +126,9 @@ object SpotifyReader {
             if (text.startsWith("spotify:")) {
                 text.removePrefix("spotify:").split(':')
             } else {
-                val uri = runCatching { URI(if ("://" in text) text else "https://$text") }.getOrNull() ?: return null
+                val uri = runCatching { Url(if ("://" in text) text else "https://$text") }.getOrNull() ?: return null
                 if (uri.host !in setOf("open.spotify.com", "play.spotify.com")) return null
-                (uri.path ?: return null).split('/').filter { it.isNotEmpty() }
+                uri.encodedPath.split('/').filter { it.isNotEmpty() }.map { it.decodeURLPart() }
             }
         // The kind is whichever known word comes first; the id is the segment after it. That skips
         // `intl-xx`, `embed` and `user/<name>` without listing them.
@@ -428,7 +428,7 @@ object SpotifyReader {
     internal fun parseLocalUri(uri: String): SourceTrack? {
         val fields =
             uri.removePrefix("spotify:local:").split(':').map {
-                runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault("")
+                runCatching { it.decodeURLQueryComponent(plusIsSpace = true) }.getOrDefault("")
             }
         if (fields.size != 4) return null
         val (artist, album, title, secs) = fields
@@ -519,16 +519,11 @@ object SpotifyReader {
     ) {
         // Playlist1.json, Playlist2.json, … and YourLibrary.json, under a folder whose name has
         // changed over the years ("MyData", "Spotify Account Data").
-        val files = LinkedHashMap<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val base = entry.name.substringAfterLast('/')
-                if ((base.startsWith("Playlist") && base.endsWith(".json")) || base == "YourLibrary.json") {
-                    files[entry.name] = zip.readBytes()
-                }
+        val files =
+            unzipEntries(bytes) { name ->
+                val base = name.substringAfterLast('/')
+                (base.startsWith("Playlist") && base.endsWith(".json")) || base == "YourLibrary.json"
             }
-        }
         if (files.isEmpty()) throw SpotifyError("unreadable")
         // By number, so Playlist10 comes after Playlist9 and the playlists keep Spotify's order.
         // Liked Songs is read last so it ends up first whatever order the zip lists things in.

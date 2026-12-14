@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 1 (iOS targets)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper, :lyricsService, :discord, :listenTogether, :autoEqService compile for iosArm64 + iosSimulatorArm64
+- iOS build: :common, :domain, :ktorExt, :lastfm, :kotlinYtmusicScraper, :lyricsService, :discord, :listenTogether, :autoEqService, :data compile for iosArm64 + iosSimulatorArm64
 - In progress: nothing
 
 ## Next up
@@ -31,7 +31,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 1.5 core/service/kotlinYtmusicScraper (needs common, domain, ktorExt; stub the iOS `Extractor` actual for now)
 - [x] 1.6 core/service/lyricsService (needs common, domain, ktorExt; stub romanization on iOS)
 - [x] 1.7 core/service/discord, listenTogether, autoEqService (need common, ktorExt; discord also domain)
-- [ ] 1.8 core/data (needs every module above; media3 is androidMain-only. Room + DataStore on iOS, stub the media service handler)
+- [x] 1.8 core/data (needs every module above; media3 is androidMain-only. Room + DataStore on iOS, stub the media service handler)
 - [ ] 1.9 composeApp (needs all of the above; media3/cast-empty are androidMain-only): replace java.* / OkHttp / Guava in commonMain (coil-network-okhttp -> coil-network-ktor)
 - [ ] 1.10 composeApp: iOS actuals for every `expect`, stubbed
 
@@ -66,6 +66,8 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 - `synchronized` isn't in commonMain; use `withLock(lock) {}` from `:common` (expect/actual, NSRecursiveLock on iOS) in other modules' ordering. Only `:common` exposes it as `internal`; make it public if another module needs it.
 - Module Gradle name is `:common` (dir core/common).
+- `withLock` in `:common` is now public; `:data` uses it (SpotifyImport aliases it `as synchronized` to keep the diff small).
+- Room: `MusicDatabase` has `@ConstructedBy(MusicDatabaseConstructor)`; manual migrations + open callback live in commonMain `MusicDatabaseMigrations.kt`, shared by both builders. iOS files (DB, DataStore, fileDir) go in Application Support.
 - `Dispatchers.IO` in commonMain needs `import kotlinx.coroutines.IO` (Native). Module `:domain` is dir core/domain.
 
 ## Known issues
@@ -75,6 +77,9 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - `Extractor` on iOS is all `TODO()` (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt); real impl is phase 3.1/3.2. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
 
 - Japanese/Chinese romanization on iOS returns null (no-op; core/service/lyricsService/src/iosMain/.../PlatformRomanizer.ios.kt). Not a TODO() crash, lines are left as is.
+
+- `:data` iOS stubs (core/data/src/iosMain/...): `createMediaServiceHandler` is `TODO()` (phase 4); `loadMediaService` is a no-op; proxy auth is a no-op; `getCookies` returns empty (phase 5.1); `unzipEntries` (Spotify export zip) is `TODO()` (5.5, okio `openZip` may do).
+- SpotifyImport catches `okio.IOException`; on iOS Ktor's network errors are `kotlinx.io.IOException`, so those may be misclassified there. StreamRepositoryImpl now uses `kotlinx.io.IOException` (same class as java.io on Android).
 
 <!-- Bugs or TODO() stubs that matter, with file paths. -->
 
@@ -88,3 +93,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  1.5  kotlinYtmusicScraper: iOS targets; java.* replaced with okio/kotlin.time, asMap moved to androidMain, Extractor stubbed; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.6  lyricsService: iOS targets, no-op iosMain actuals for PlatformRomanizer and RomanizationDictionaryPack; iOS + host tests + Android assembleDebug OK
 2026-12-14  1.7  discord, listenTogether, autoEqService: iOS targets only, no code changes needed; iOS + host tests + Android assembleDebug OK
+2026-12-14  1.8  core/data: iOS targets + Room KSP, iosMain actuals (Room/DataStore/files/device), shared migrations, Unicode/zip expect/actual for Spotify, java.* removed from commonMain; iOS + host tests + Android assembleDebug OK

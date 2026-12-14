@@ -2,8 +2,10 @@ package com.simohypers.limusic.data.db
 
 import DatabaseDao
 import androidx.room.AutoMigration
+import androidx.room.ConstructedBy
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.RoomDatabaseConstructor
 import androidx.room.TypeConverters
 import androidx.room.execSQL
 import androidx.room.useWriterConnection
@@ -33,6 +35,7 @@ import com.simohypers.limusic.domain.data.entities.SongInfoEntity
 import com.simohypers.limusic.domain.data.entities.TranslatedLyricsEntity
 import com.simohypers.limusic.domain.data.entities.YourYouTubePlaylistList
 
+@ConstructedBy(MusicDatabaseConstructor::class)
 @Database(
     entities = [
         NewFormatEntity::class, SongInfoEntity::class, SearchHistory::class, SongEntity::class, ArtistEntity::class,
@@ -134,6 +137,12 @@ abstract class MusicDatabase : RoomDatabase() {
     suspend fun vacuum() {
         useWriterConnection { it.execSQL("VACUUM") }
     }
+}
+
+// Room generates the actual objects (KSP, one per target).
+@Suppress("KotlinNoActualForExpect")
+expect object MusicDatabaseConstructor : RoomDatabaseConstructor<MusicDatabase> {
+    override fun initialize(): MusicDatabase
 }
 
 expect fun getDatabaseBuilder(converters: Converters): RoomDatabase.Builder<MusicDatabase>
