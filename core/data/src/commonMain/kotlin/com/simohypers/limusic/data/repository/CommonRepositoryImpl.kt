@@ -148,7 +148,9 @@ internal class CommonRepositoryImpl(
             // One visitor id for good, as desktop keeps it: fetched once (signed out too), saved, and
             // never replaced by a fresh one per launch. A new or empty id makes every request look
             // like a first visit and rebuilds the PoToken minter mid-session (#115). The DataStore
-            // flow re-emits on every settings write, hence the dedupe.
+            // flow re-emits on every settings write, hence the dedupe. The one exception: an id
+            // YouTube refuses outright is replaced by the scraper, and the replacement saved here.
+            youTube.onVisitorDataRenewed = { dataStoreManager.setVisitorData(it) }
             val visitorDataJob =
                 launch {
                     dataStoreManager.visitorData.distinctUntilChanged().collectLatest { visitorData ->

@@ -1380,6 +1380,48 @@ class YouTube {
     /** Video id to when a stream of it failed in the player; see [markStreamFailed]. */
     private val webRemixFailedAt = mutableMapOf<String, TimeSource.Monotonic.ValueTimeMark>()
 
+    private val visitorRenewLock = Mutex()
+
+    /**
+     * Called with the replacement when a refused visitor id is swapped for a fresh one (see
+     * [visionOsPlayer]), so the app can save it in place of the old one.
+     */
+    var onVisitorDataRenewed: (suspend (String) -> Unit)? = null
+
+    /**
+     * VISIONOS's /player. Some visitor ids get 400 FAILED_PRECONDITION from it for every video:
+     * about 1 in 20 fresh ones from sw.js_data (measured 2026-12-15). The app keeps its id for good,
+     * so an install that drew one would never have this fallback. On that answer the id is
+     * replaced and the request sent once more.
+     */
+    private suspend fun visionOsPlayer(
+        videoId: String,
+        playlistId: String?,
+    ): PlayerResponse {
+        suspend fun request() =
+            ytMusic.player(YouTubeClient.VISIONOS, videoId, playlistId, cpn = null, setLogin = false).body<PlayerResponse>()
+        val sent = ytMusic.visitorData
+        return try {
+            request()
+        } catch (e: ClientRequestException) {
+            if (e.response.status.value != 400 || e.message?.contains("FAILED_PRECONDITION") != true) throw e
+            if (!renewVisitorData(sent)) throw e
+            request()
+        }
+    }
+
+    /** Replaces [rejected] with a fresh visitor id. False when none could be fetched. */
+    private suspend fun renewVisitorData(rejected: String?): Boolean =
+        visitorRenewLock.withLock {
+            // Another resolve replaced it while this one waited.
+            if (ytMusic.visitorData != rejected) return@withLock true
+            val fresh = visitorData()?.takeIf { it != rejected } ?: return@withLock false
+            Logger.w(TAG, "visitor id refused by VISIONOS (FAILED_PRECONDITION), replaced with a fresh one")
+            ytMusic.visitorData = fresh
+            onVisitorDataRenewed?.invoke(fresh)
+            true
+        }
+
     /**
      * A playable stream for [videoId], found the way desktop Limusic's orchestrator finds one:
      * WEB_REMIX, then VISIONOS, then TVHTML5_SIMPLY. A client that refuses hands over to the next,
@@ -1540,10 +1582,7 @@ class YouTube {
                         }
                         main
                     }
-                    YouTubeClient.VISIONOS ->
-                        playerOrNull(client) {
-                            ytMusic.player(client, videoId, playlistId, cpn = null, setLogin = false).body<PlayerResponse>()
-                        }
+                    YouTubeClient.VISIONOS -> playerOrNull(client) { visionOsPlayer(videoId, playlistId) }
                     // TVHTML5_SIMPLY: without a token it is a guaranteed refusal, so it costs nothing then.
                     else -> {
                         val session = poTokens?.session ?: continue

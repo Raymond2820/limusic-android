@@ -73,6 +73,11 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
     - Platform switches are in `expect/ui/RenderCost.kt`; Android's actuals keep the old drawing exactly.
   - Left (next energy pass): with lyrics on screen the app still renders a full frame 120×/s, and each frame costs ~2.9 s/20 s of render-thread CPU. `preferredFrameRate(60f)` on the sung line had no effect (tried, removed); probably the sweep playhead's `withFrameNanos` loop and the per-word glow animations aren't tied to a layer, so Compose runs at the display's rate. Next to try: pace the playhead loop on iOS, and/or don't draw the screen under the fully open, settled player (it is redrawn every frame, Home's live 40dp header blur included).
 
+- [x] 4.10 No song played in the LiveContainer install of the 4.9 .ipa: every client refused (WEB_REMIX and TVHTML5_SIMPLY 403 at googlevideo, VISIONOS 400 FAILED_PRECONDITION at /player)
+  - Cause: the visitor id. About 1 in 20 fresh ids from sw.js_data are refused by VISIONOS for every video (measured from the Mac, 2026-12-15), and the app keeps its first id for good (#115), so an unlucky install never gets its only working fallback. The phone's id failed from the Mac too; fresh ones, an empty one and the default worked.
+  - Fix (shared, Android too): `YouTube.visionOsPlayer` replaces the id once on 400 FAILED_PRECONDITION and retries; `onVisitorDataRenewed` (set in CommonRepositoryImpl) saves the new one. Checked in the simulator with the phone's bad id planted: replaced, VISIONOS played, new id saved.
+  - Logs inside LiveContainer: `xcrun devicectl device copy from --device <udid> --domain-type appDataContainer --domain-identifier com.kdt.livecontainer.AXX867TWB4 --source "Documents/Data/Application/<LCDataUUID>/Library/Application Support/logs/app.log" --destination app.log` (LCDataUUID from `Documents/Applications/com.raymond.limusic.app/LCAppInfo.plist`).
+
 ### Phase 5: the rest (reorder as you like)
 - [ ] 5.1 Sign-in (WKWebView cookies)
 - [ ] 5.2 Lyrics
@@ -152,7 +157,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  4.1  AvPlayerAdapter (AVPlayer, core/data iosMain) + stream resolver; own playlist/repeat/shuffle; duration from URL `dur`; env-gated player self-test PASS in sim (play, seek, pause, resume, end); data+composeApp iOS compile, assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.2  MediaServiceHandlerImpl to commonMain (3 expect/actual hooks), used on iOS over AvPlayerAdapter (Koin); adapter setQueue keeps the playing song, cancelled resolve no longer reports No stream; queue + player self-tests PASS in sim; data host tests + assembleDebug OK
 2026-12-14  4.3  PlaybackAudioSession (category playback, activate on play, interruption pause/resume, headphones-out pause, media-services reset) in AvPlayerAdapter; UIBackgroundModes audio; background self-test PASS in sim (25 s played backgrounded); data+composeApp iOS compile, assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.4  NowPlayingCenter (MPNowPlayingInfoCenter + MPRemoteCommandCenter: play/pause/toggle/next/previous/scrub, artwork via NSURLSession) started at launch; now playing self-test PASS in sim; data+composeApp iOS compile, assembleDebug OK, host tests: data OK, composeApp 75/76 (AppearanceTest pre-existing)
@@ -162,3 +166,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  4.7  iOS app icon: app_icon.png on black, logo 70% width, opaque 1024 px in Assets.xcassets/AppIcon (project.yml); xcodegen + device build, installed and launched on the iPhone; 4.6 lyrics confirmed by ear
 2026-12-14  4.8  scripts/build-ipa.sh: xcodegen + unsigned Release build (CODE_SIGNING_ALLOWED=NO) zipped to iosApp/build/ipa/Limusic.ipa (31 MB, arm64, unsigned); Release K/N link needed -Xmx8g (OOM at 5 GB); no Kotlin changed, so no Gradle checks
 2026-12-15  4.9  energy: position read only where shown (shell, Classic, M3 toolbar, mini player), Classic frost pre-blurred on iOS (real Skia coverPreBlurTransformation, fixes Immersive too), lyric sweep/glow without per-frame paragraph re-layout on iOS, seek bar 30 fps on iOS; composeApp iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing); Release on the iPhone: CPU 13.7→11.5 s/20 s and GPU 71→50% with lyrics, 5.3 s and 18% at ~39 fps without; Android unchanged
+2026-12-15  4.10  no playback in LiveContainer: visitor id refused by VISIONOS (400 FAILED_PRECONDITION, ~1 in 20 fresh ids) and kept for good; replaced once on that answer and saved (onVisitorDataRenewed); sim check with the phone's id: replaced, plays; scraper+data host tests, iOS compile, assembleDebug OK
