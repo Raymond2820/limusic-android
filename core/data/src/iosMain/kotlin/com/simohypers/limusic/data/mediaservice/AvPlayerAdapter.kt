@@ -121,6 +121,24 @@ class AvPlayerAdapter(
     private val player = AVPlayer()
     private val listeners = mutableListOf<MediaPlayerListener>()
 
+    // Set when an interruption (a call, Siri, another app) paused us while playing.
+    private var resumeAfterInterruption = false
+    private val audioSession =
+        PlaybackAudioSession(
+            onInterruptionBegan = {
+                if (playWhenReady) {
+                    resumeAfterInterruption = true
+                    playWhenReady = false
+                }
+            },
+            onInterruptionEnded = { shouldResume ->
+                val resume = resumeAfterInterruption && shouldResume
+                resumeAfterInterruption = false
+                if (resume) playWhenReady = true
+            },
+            onOutputLost = { playWhenReady = false },
+        )
+
     private val items = mutableListOf<GenericMediaItem>()
     private var index = 0
 
@@ -163,6 +181,7 @@ class AvPlayerAdapter(
     override fun stop() {
         playWhenReady = false
         unload()
+        audioSession.deactivate()
     }
 
     override fun seekTo(positionMs: Long) {
@@ -410,6 +429,8 @@ class AvPlayerAdapter(
         set(value) {
             field = value
             if (value) {
+                resumeAfterInterruption = false
+                audioSession.activate()
                 if (ended) {
                     ended = false
                     seekPlayer(0)
@@ -461,6 +482,7 @@ class AvPlayerAdapter(
         unload()
         listeners.clear()
         scope.cancel()
+        audioSession.release()
     }
 
     /** What AVFoundation itself says about the current item, for self-tests and logs. */

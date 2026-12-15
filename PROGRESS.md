@@ -7,7 +7,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 - Phase: 4 (playback)
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView; a stream self-test resolves a song's AAC URL and AVFoundation calls it playable; the shared `MediaServiceHandlerImpl` drives `AvPlayerAdapter` (AVPlayer): queue, next/previous, auto-advance and autoplay pass a self-test; no background audio or lock screen yet
+- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView; a stream self-test resolves a song's AAC URL and AVFoundation calls it playable; the shared `MediaServiceHandlerImpl` drives `AvPlayerAdapter` (AVPlayer): queue, next/previous, auto-advance and autoplay pass a self-test; audio session (category playback) + background audio mode: playback continues in the background (self-test); no lock screen controls yet
 - In progress: nothing
 
 ## Next up
@@ -52,7 +52,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 ### Phase 4: playback
 - [x] 4.1 AVPlayer implementation of `MediaPlayerInterface`: play, pause, seek
 - [x] 4.2 Queue, next/previous, wired into the media service handler
-- [ ] 4.3 AVAudioSession (playback) + Background Modes: Audio
+- [x] 4.3 AVAudioSession (playback) + Background Modes: Audio
 - [ ] 4.4 Lock screen: MPNowPlayingInfoCenter + MPRemoteCommandCenter
 - [ ] 4.5 Runs on a real iPhone, keeps playing with the screen locked
 
@@ -90,11 +90,14 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - Player self-test: `SIMCTL_CHILD_LIMUSIC_SELFTEST_PLAYER=1` (or `=<videoId>`) runs composeApp iosMain `PlayerSelfTest.kt`: play, seek 60 s, pause, resume, seek to end-5 s; app.log gets `Player self-test: PASS/FAIL` and `avDiagnostics()` lines. Wrap the launch with `perl -e 'alarm 150; exec @ARGV'`.
 - Handler (4.2): `MediaServiceHandlerImpl` moved from androidMain to core/data commonMain unchanged except for three expect/actual hooks in `PlatformMediaHooks.kt` (elapsedRealtime, isAppInForeground, system-EQ broadcast; no-op EQ on iOS). Upstream edits to the Android file need applying at the new path. It gets its player from Koin. After an unrecoverable player error it pauses (as on Android), so Next then moves without playing.
 - Queue self-test: `SIMCTL_CHILD_LIMUSIC_SELFTEST_QUEUE=1` runs composeApp iosMain `QueueSelfTest.kt` through the handler: 3-song queue, Next, Next, SkipToPrevious, Previous (restart, then back), auto-advance at the end; `Queue self-test: PASS/FAIL` in app.log. Same `perl -e 'alarm 200; ...'` wrapper.
+- Audio session (4.3): `PlaybackAudioSession` (core/data iosMain mediaservice) is owned by `AvPlayerAdapter`: category playback set at start, activated whenever playWhenReady turns true, deactivated (notify others) on stop/release. Interruptions pause; when they end with ShouldResume and we were playing, it resumes. Route change OldDeviceUnavailable (headphones out) pauses, like Android's becoming noisy. Media-services reset re-applies the category. `UIBackgroundModes: audio` is in iosApp/iosApp/Info.plist.
+- Background self-test: `SIMCTL_CHILD_LIMUSIC_SELFTEST_BACKGROUND=1` runs composeApp iosMain `BackgroundSelfTest.kt`: plays, logs position every 5 s for 45 s, PASS if ≥20 s played while backgrounded. Background the app ~20 s after launch with `xcrun simctl launch booted com.apple.Preferences`. Wrap with `perl -e 'alarm 90; ...'`.
 - Quick run check: install the built .app, `xcrun simctl launch --console-pty booted com.raymond.limusic`, and grep the output for `Uncaught Kotlin exception`.
 
 ## Known issues
 
 - AVFoundation reports twice the real duration for googlevideo itag 140 (item and audio track both say 426 s for a 213 s song; 3.3/4.1). `AvPlayerAdapter` takes the length from the URL's `dur` parameter and ends the item when the position reaches it ("reached dur" in app.log); AV's own end notification is the fallback for URLs without `dur`. AV time advances at 1x and seeks report the requested time, but nobody has listened yet: check by ear in 4.5 that a seek to 1:00 plays what YouTube plays at 1:00 and the song isn't cut short.
+- Audio session interruptions (calls, Siri, alarms) and headphone unplug can't be triggered in the simulator, so those paths are untested; try them on the iPhone in 4.5.
 - `AvPlayerAdapter` ignores pitch (only speed via `defaultRate`), crossfade, skip silence and EQ; `audioSessionId` is unset; no video.
 
 - In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and Settings > Check for updates says up to date. The update settings rows still show on iOS.
@@ -125,7 +128,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  1.9  composeApp: iOS targets; java.*/String.format/CIO/Collator/BreakIterator/Bidi out of commonMain via okio, kotlinx-datetime and new expect/actuals; only missing actuals left on iOS; assembleDebug OK, host tests 75/76 (AppearanceTest fails on HEAD too)
 2026-12-14  1.10 composeApp: iosMain actuals for all ~65 expects (real where trivial, safe defaults elsewhere, TODO() only for backup/restore); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest, pre-existing)
 2026-12-14  2.1  iosApp: XcodeGen project (project.yml, SwiftUI shell), static ComposeApp framework, MainViewController placeholder; runs on iPhone 18 Pro sim, assembleDebug OK
 2026-12-14  2.2  iOS startup: startLimusic() starts Koin from iOSApp.init, MainViewController shows App(); idle media handler/download/cache, Brotli + Extractor no longer crash at start; Home loads in sim; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
@@ -135,3 +137,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  3.3  iOS stream self-test (env-gated, composeApp iosMain): getStream → HTTP 200 m4a + AVURLAsset playable for 2 songs (WEB_REMIX+PoToken, then VISIONOS after a pot 403); AVURLAsset duration doubled (Known issues); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.1  AvPlayerAdapter (AVPlayer, core/data iosMain) + stream resolver; own playlist/repeat/shuffle; duration from URL `dur`; env-gated player self-test PASS in sim (play, seek, pause, resume, end); data+composeApp iOS compile, assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.2  MediaServiceHandlerImpl to commonMain (3 expect/actual hooks), used on iOS over AvPlayerAdapter (Koin); adapter setQueue keeps the playing song, cancelled resolve no longer reports No stream; queue + player self-tests PASS in sim; data host tests + assembleDebug OK
+2026-12-14  4.3  PlaybackAudioSession (category playback, activate on play, interruption pause/resume, headphones-out pause, media-services reset) in AvPlayerAdapter; UIBackgroundModes audio; background self-test PASS in sim (25 s played backgrounded); data+composeApp iOS compile, assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
