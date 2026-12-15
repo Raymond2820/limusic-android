@@ -5,10 +5,10 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 ## Current state
 
-- Phase: 4 (playback)
+- Phase: 5 (the rest); phase 4 done
 - Android build: passes (assembleDebug, 2026-12-14)
-- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView; a stream self-test resolves a song's AAC URL and AVFoundation calls it playable; the shared `MediaServiceHandlerImpl` drives `AvPlayerAdapter` (AVPlayer): queue, next/previous, auto-advance and autoplay pass a self-test; audio session (category playback) + background audio mode: playback continues in the background (self-test); lock screen / Control Center show the song (title, artist, artwork, duration, position) and play, pause, next, previous and scrubbing work (self-test)
-- In progress: 4.5b. The app runs on the iPhone (15 Pro Max, UDID 00008130-0001705A3C90001C); background playback, auto-advance while locked and the lock screen buttons are confirmed (see 4.5b). Still to check by ear/hand: the rest of 4.5b, and that synced lyrics now keep up with the vocals (4.6).
+- iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView; a stream self-test resolves a song's AAC URL and AVFoundation calls it playable; the shared `MediaServiceHandlerImpl` drives `AvPlayerAdapter` (AVPlayer): queue, next/previous, auto-advance and autoplay pass a self-test; audio session (category playback) + background audio mode: playback continues in the background (self-test); lock screen / Control Center show the song (title, artist, artwork, duration, position) and play, pause, next, previous and scrubbing work (self-test); all of the above confirmed by hand on the iPhone (15 Pro Max, UDID 00008130-0001705A3C90001C), 4.5b
+- In progress: none
 
 ## Next up
 
@@ -55,12 +55,12 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 4.3 AVAudioSession (playback) + Background Modes: Audio
 - [x] 4.4 Lock screen: MPNowPlayingInfoCenter + MPRemoteCommandCenter
 - [x] 4.5a Builds, signs (Personal Team) and installs on a real iPhone
-- [ ] 4.5b Launches on the iPhone and keeps playing with the screen locked; by-ear/by-hand checks from Known issues (seek position, song not cut short, lock screen + AirPods buttons, interruptions, headphones out, PoToken/WEB_REMIX on device)
-  - Confirmed on the iPhone (2026-12-14): the app launches; playback continues in the background; it auto-advances to the next song while locked; lock screen play, pause, next, previous and scrubbing all work.
-  - Still to check: seek lands where YouTube's does, song not cut short, AirPods buttons, interruptions, headphones out, PoToken/WEB_REMIX on device.
+- [x] 4.5b Launches on the iPhone and keeps playing with the screen locked; by-ear/by-hand checks from Known issues (seek position, song not cut short, lock screen + AirPods buttons, interruptions, headphones out, PoToken/WEB_REMIX on device)
+  - Confirmed on the iPhone (2026-12-14): launch; background playback; auto-advance while locked; lock screen play/pause/next/previous/scrub; seeks land where YouTube's do; songs play to their real end; AirPods buttons; interruptions (timer, Siri, calls) pause and resume; unplugging headphones pauses; PoToken/WEB_REMIX works on device.
 - [x] 4.6 Synced lyrics in step with the vocals (they trailed by a constant fraction of a second, same on speaker and AirPods)
   - Cause: the handler's progress loop (the position lyrics read) ticks every 50 ms only while `AppVisible` is true, else once a second. Only Android's MainActivity set it, so on iOS lyrics got a new position once a second. The 250 ms adapter poll isn't on that path: `currentPosition` reads AVPlayer's clock on each call. No outputLatency compensation.
   - Fix: composeApp iosMain `AppVisibility.kt` (`trackAppVisibility()`, called in `startLimusic()`) sets `AppVisible` true on did-become-active / will-enter-foreground, false on did-enter-background. Foreground: 50 ms ticks; background: 1 s (as on Android). Android unchanged.
+  - Not yet confirmed by ear on the iPhone that lyrics now keep up with the vocals.
 
 ### Phase 5: the rest (reorder as you like)
 - [ ] 5.1 Sign-in (WKWebView cookies)
@@ -106,9 +106,8 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Known issues
 
-- AVFoundation reports twice the real duration for googlevideo itag 140 (item and audio track both say 426 s for a 213 s song; 3.3/4.1). `AvPlayerAdapter` takes the length from the URL's `dur` parameter and ends the item when the position reaches it ("reached dur" in app.log); AV's own end notification is the fallback for URLs without `dur`. AV time advances at 1x and seeks report the requested time, but nobody has listened yet: check by ear in 4.5 that a seek to 1:00 plays what YouTube plays at 1:00 and the song isn't cut short.
-- Audio session interruptions (calls, Siri, alarms) and headphone unplug can't be triggered in the simulator, so those paths are untested; try them on the iPhone in 4.5.
-- Lock screen buttons themselves (and headphone/AirPods controls) weren't pressed in the simulator; the self-test calls the same handlers. Check on the iPhone in 4.5. The info lags the player by up to 250 ms (its poll) after a track change.
+- AVFoundation reports twice the real duration for googlevideo itag 140 (item and audio track both say 426 s for a 213 s song; 3.3/4.1). `AvPlayerAdapter` takes the length from the URL's `dur` parameter and ends the item when the position reaches it ("reached dur" in app.log); AV's own end notification is the fallback for URLs without `dur`. Checked by ear on the iPhone (4.5b): seeks land where YouTube's do and songs play to their real end.
+- Lock screen info lags the player by up to 250 ms (its poll) after a track change.
 - `AvPlayerAdapter` ignores pitch (only speed via `defaultRate`), crossfade, skip silence and EQ; `audioSessionId` is unset; no video.
 
 - In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and Settings > Check for updates says up to date. The update settings rows still show on iOS.
@@ -117,7 +116,7 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 - `Extractor` on iOS (core/service/kotlinYtmusicScraper/src/iosMain/.../extractor/Extractor.ios.kt): `cipher` is the shared FaradayCipherEngine on a 32 MB-stack NSThread (`LargeStackThreadDispatcher`; player id saved in Caches/player_id.txt). `logIn` no-op (no PipePipe on iOS), `liveHlsUrl` null (no PipePipe/BravePipe; live HLS still comes from the /player response). QuickJS on iOS reaches ~770 JS frames before its 8 MB guard raises a clean "stack overflow" (on a default 512 KB thread it dies with SIGBUS); that is deep enough: in 3.3 the real n-transform ran and googlevideo served the WEB_REMIX URL. `isConnectFailure` on iOS always returns false (Ytmusic.ios.kt).
 
-- PoTokens on iOS (iosMain `WebPoTokenMinter.ios.kt`, a copy of the Android minter with WKWebView + Ktor plumbing; keep the two in step). In the simulator every bootstrap's integrity token is 65-66 bytes, just over the 64-byte accepted class, so all 8 re-rolls run (~4 s on a new session) and a rejected-class token is used. 3.3: googlevideo accepted it on the first song (WEB_REMIX · PoToken, itag 140) but answered 403 on the next one; the minter re-rolled and VISIONOS played it, so the fallback chain works. Expect WEB_REMIX to come and go in the simulator. Not yet tried on a real iPhone (4.5). The view is added invisibly to the key window so WebKit doesn't throttle setInterval; a CSP meta tag stands in for Android's blockNetworkLoads.
+- PoTokens on iOS (iosMain `WebPoTokenMinter.ios.kt`, a copy of the Android minter with WKWebView + Ktor plumbing; keep the two in step). In the simulator every bootstrap's integrity token is 65-66 bytes, just over the 64-byte accepted class, so all 8 re-rolls run (~4 s on a new session) and a rejected-class token is used. 3.3: googlevideo accepted it on the first song (WEB_REMIX · PoToken, itag 140) but answered 403 on the next one; the minter re-rolled and VISIONOS played it, so the fallback chain works. Expect WEB_REMIX to come and go in the simulator. Works on the real iPhone (4.5b). The view is added invisibly to the key window so WebKit doesn't throttle setInterval; a CSP meta tag stands in for Android's blockNetworkLoads.
 
 - Japanese/Chinese romanization on iOS returns null (no-op; core/service/lyricsService/src/iosMain/.../PlatformRomanizer.ios.kt). Not a TODO() crash, lines are left as is.
 
@@ -139,7 +138,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  2.3  search/browse verified via new XCUITest walkthrough (artist, album, playlist, mood load with images); Search mood grid 2 columns on iOS (was Android-only check); updater off on iOS (no banner); Home subtitle "misalignment" is marquee; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
 2026-12-14  3.1  iOS Extractor: real cipher (FaradayCipherEngine/QuickJS on a 32 MB-stack NSThread), iOS-only WebM audio filter so AVPlayer gets AAC 141/140; iOS sim tests (QuickJsIosTest) + host tests + composeApp iOS compile + assembleDebug OK
 2026-12-14  3.2  iOS PoToken minter: WKWebView port of WebPoTokenMinter (bridge shim, CSP, Ktor), wired into iOS Extractor + env-gated self-test; sim mints session/video pair (IT 65-66 B, rejected class); iOS + host tests + assembleDebug OK
 2026-12-14  3.3  iOS stream self-test (env-gated, composeApp iosMain): getStream → HTTP 200 m4a + AVURLAsset playable for 2 songs (WEB_REMIX+PoToken, then VISIONOS after a pot 403); AVURLAsset duration doubled (Known issues); iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
@@ -149,3 +147,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  4.4  NowPlayingCenter (MPNowPlayingInfoCenter + MPRemoteCommandCenter: play/pause/toggle/next/previous/scrub, artwork via NSURLSession) started at launch; now playing self-test PASS in sim; data+composeApp iOS compile, assembleDebug OK, host tests: data OK, composeApp 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.5a  DEVELOPMENT_TEAM in project.yml; Debug build signed (Personal Team) and installed on the iPhone via devicectl; launch refused until the profile is trusted on the phone (4.5b)
 2026-12-14  4.6  lyrics lag on iOS: AppVisible was never set on iOS, so the handler's position tick ran at 1 s; trackAppVisibility() (UIApplication notifications) gives 50 ms in foreground, 1 s in background; 4.5b: background, locked auto-advance and lock screen controls confirmed on the iPhone; built, installed and launched on the iPhone
+2026-12-14  4.5b  checked by hand on the iPhone: seek accuracy, songs play to their real end, AirPods buttons, interruptions (timer/Siri/calls), headphones out pauses, PoToken/WEB_REMIX on device; phase 4 done
