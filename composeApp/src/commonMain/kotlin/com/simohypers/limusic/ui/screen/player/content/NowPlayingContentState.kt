@@ -6,6 +6,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -89,12 +90,16 @@ private fun Int.toKhzLabel(): String {
  * Everything a Now Playing content layer reads. The shell ([com.simohypers.limusic.ui.screen.player.NowPlayingScreenContent])
  * owns the ViewModel collection, palette animation, sheets/dialogs and gesture state machines;
  * a content composable only renders from this snapshot.
+ *
+ * The position and what follows it ([timelineState], [sliderValue], [currentLyricLineIndex]) change
+ * 20 times a second while a song plays, so they are read through to their state, not copied in: only
+ * the composable (or the layout or draw block) that reads one is redone when it moves, not the page.
  */
 @Stable
 class NowPlayingContentState(
     val screenData: NowPlayingScreenData,
     val controllerState: ControlState,
-    val timelineState: TimeLine,
+    private val timeline: State<TimeLine>,
     val timelineFlow: StateFlow<TimeLine>,
     val castState: GenericCastState,
     val shouldShowVideo: Boolean,
@@ -106,8 +111,8 @@ class NowPlayingContentState(
     val spotShadowColor: Color,
     val gradientOffset: GradientOffset,
     val sliderTrackColor: Color,
-    val sliderValue: Float,
-    val currentLyricLineIndex: Int,
+    private val slider: State<Float>,
+    private val lyricLineIndex: State<Int>,
     val showControlLayout: Boolean,
     val controlLayoutAlpha: Float,
     val showHideMiddleLayout: Boolean,
@@ -137,7 +142,14 @@ class NowPlayingContentState(
     val isShort: Boolean = false,
     /** Dynamic shuffle lined the playing track up: a sparkle by its title. */
     val suggested: Boolean = false,
-)
+) {
+    val timelineState: TimeLine get() = timeline.value
+
+    /** The seek bar's position on a 0..100 scale: the player's, or the finger's while it drags. */
+    val sliderValue: Float get() = slider.value
+
+    val currentLyricLineIndex: Int get() = lyricLineIndex.value
+}
 
 /**
  * Everything a Now Playing content layer can do. All callbacks land in the shell, which owns

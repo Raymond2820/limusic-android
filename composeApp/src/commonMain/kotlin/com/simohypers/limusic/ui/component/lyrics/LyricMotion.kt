@@ -53,10 +53,16 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
@@ -73,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.simohypers.limusic.extension.ParsedRichSyncLine
 import com.simohypers.limusic.expect.graphemes
 import com.simohypers.limusic.expect.isSeparableScript
+import com.simohypers.limusic.expect.ui.sweepLyricsWithMask
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -541,7 +548,7 @@ private fun SweptText(
                             val reach = if (phase == Phase.SINGING) front(w) else w + featherPx
                             val big = size.height * 2 + w
                             clipRect(left = if (rtl) w - reach else -big, top = -big, right = if (rtl) big else reach, bottom = big) {
-                                drawText(glowLayout, color = Color.Transparent, shadow = Shadow(ink.copy(alpha = GLOW_ALPHA * a), blurRadius = GLOW_EM * fontPx))
+                                drawTextShadow(glowLayout, ink, GLOW_ALPHA, GLOW_EM * fontPx, a)
                             }
                         }
                     },
@@ -549,31 +556,85 @@ private fun SweptText(
                     if (phase != Phase.SINGING) {
                         Modifier
                     } else {
-                        Modifier.drawWithContent {
-                            val measured = layout ?: return@drawWithContent drawContent()
-                            val p = progress(startMs, endMs, playhead.value)
-                            val w = size.width
-                            // The lit stop runs from one feather before the word to its end, the dim
-                            // stop from its start to one feather after, so the edge is always a
-                            // feather wide and nothing shows lit at p = 0.
-                            val litEnd = p * w - (1f - p) * featherPx
-                            val dimStart = front(w)
-                            val dim = ink.copy(alpha = ink.alpha * unsung())
-                            val rtl = measured.getParagraphDirection(0) == ResolvedTextDirection.Rtl
-                            val brush =
-                                if (rtl) {
-                                    Brush.horizontalGradient(listOf(ink, dim), startX = w - litEnd, endX = w - dimStart)
-                                } else {
-                                    Brush.horizontalGradient(listOf(ink, dim), startX = litEnd, endX = dimStart)
+                        // The mask below needs a layer of its own, or it would cut through what is
+                        // drawn behind the word. After the glow, which must not be cut at the box.
+                        Modifier
+                            .then(
+                                if (sweepLyricsWithMask) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier,
+                            )
+                            .drawWithContent {
+                                val measured = layout ?: return@drawWithContent drawContent()
+                                val p = progress(startMs, endMs, playhead.value)
+                                val w = size.width
+                                // The lit stop runs from one feather before the word to its end, the dim
+                                // stop from its start to one feather after, so the edge is always a
+                                // feather wide and nothing shows lit at p = 0.
+                                val litEnd = p * w - (1f - p) * featherPx
+                                val dimStart = front(w)
+                                val rtl = measured.getParagraphDirection(0) == ResolvedTextDirection.Rtl
+                                if (sweepLyricsWithMask) {
+                                    // The word as BasicText draws it (in ink while sung), its alpha then
+                                    // taken down to the dim ink's past the front: the same pixels as the
+                                    // brush below, without repainting the paragraph every frame.
+                                    drawContent()
+                                    val stops = listOf(Color.Black, Color.Black.copy(alpha = unsung()))
+                                    val mask =
+                                        if (rtl) {
+                                            Brush.horizontalGradient(stops, startX = w - litEnd, endX = w - dimStart)
+                                        } else {
+                                            Brush.horizontalGradient(stops, startX = litEnd, endX = dimStart)
+                                        }
+                                    drawRect(mask, blendMode = BlendMode.DstIn)
+                                    return@drawWithContent
                                 }
-                            // alpha 1, said outright: left unset, the paragraph keeps the alpha of
-                            // the dim colour it was last drawn in, and the whole word read grey
-                            // until it was sung.
-                            drawText(measured, brush = brush, alpha = 1f)
-                        }
+                                val dim = ink.copy(alpha = ink.alpha * unsung())
+                                val brush =
+                                    if (rtl) {
+                                        Brush.horizontalGradient(listOf(ink, dim), startX = w - litEnd, endX = w - dimStart)
+                                    } else {
+                                        Brush.horizontalGradient(listOf(ink, dim), startX = litEnd, endX = dimStart)
+                                    }
+                                // alpha 1, said outright: left unset, the paragraph keeps the alpha of
+                                // the dim colour it was last drawn in, and the whole word read grey
+                                // until it was sung.
+                                drawText(measured, brush = brush, alpha = 1f)
+                            }
                     },
                 ),
     )
+}
+
+/**
+ * [layout]'s text shadow alone (its text in clear ink): [ink] at [shadowAlpha], blurred by
+ * [blurRadius], faded by [fade]. With [sweepLyricsWithMask] the shadow keeps one paint and the fade
+ * is a layer's alpha, bounded wide enough for the bloom: Skia lays a paragraph out again whenever its
+ * paint changes, which a fading shadow colour would do on every frame. Elsewhere the fade goes into
+ * the colour.
+ */
+private fun DrawScope.drawTextShadow(
+    layout: TextLayoutResult,
+    ink: Color,
+    shadowAlpha: Float,
+    blurRadius: Float,
+    fade: Float,
+) {
+    if (fade <= 0f) return
+    if (!sweepLyricsWithMask) {
+        drawText(layout, color = Color.Transparent, shadow = Shadow(ink.copy(alpha = shadowAlpha * fade), blurRadius = blurRadius))
+        return
+    }
+    val shadow = Shadow(ink.copy(alpha = shadowAlpha), blurRadius = blurRadius)
+    if (fade >= 1f) {
+        drawText(layout, color = Color.Transparent, shadow = shadow)
+        return
+    }
+    // A Gaussian of this radius fades out within about 1.75 radii.
+    val pad = blurRadius * 2f + 2f
+    drawIntoCanvas { canvas ->
+        canvas.saveLayer(Rect(-pad, -pad, size.width + pad, size.height + pad), Paint().apply { alpha = fade })
+        drawText(layout, color = Color.Transparent, shadow = shadow)
+        canvas.restore()
+    }
 }
 
 // A held note's crest: up and a little larger by 40% of the way, then back onto the line.
@@ -616,6 +677,13 @@ private fun HeldLetter(
     val glow = animateFloatAsState(if (lighting) 1f else 0f, tween(if (lighting) 300 else 1200, easing = EaseOut), label = "heldGlow")
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val haloLayout = if (halo) remember(letter.text, style) { measurer.measure(letter.text, style, maxLines = 1, softWrap = false) } else null
+    // The outer halo's own layout where each keeps one paint (drawTextShadow); the same one elsewhere.
+    val outerHaloLayout =
+        if (halo && sweepLyricsWithMask) {
+            remember(letter.text, style) { measurer.measure(letter.text, style, maxLines = 1, softWrap = false) }
+        } else {
+            haloLayout
+        }
     Box(
         Modifier
             .graphicsLayer {
@@ -625,9 +693,9 @@ private fun HeldLetter(
                 scaleY = scaleX
             }.drawBehind {
                 val a = glow.value
-                if (a <= 0f || haloLayout == null) return@drawBehind
-                drawText(haloLayout, color = Color.Transparent, shadow = Shadow(ink.copy(alpha = 0.55f * a), blurRadius = 0.18f * fontPx))
-                drawText(haloLayout, color = Color.Transparent, shadow = Shadow(ink.copy(alpha = 0.3f * a), blurRadius = 0.55f * fontPx))
+                if (a <= 0f || haloLayout == null || outerHaloLayout == null) return@drawBehind
+                drawTextShadow(haloLayout, ink, 0.55f, 0.18f * fontPx, a)
+                drawTextShadow(outerHaloLayout, ink, 0.3f, 0.55f * fontPx, a)
             },
     ) {
         SweptText(letter.text, letter.startMs, letter.endMs, active, playhead, style, ink, unsung, glow = false)

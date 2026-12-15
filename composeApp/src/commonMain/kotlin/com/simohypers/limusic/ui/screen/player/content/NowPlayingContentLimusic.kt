@@ -106,6 +106,7 @@ import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.mediaservice.handler.RepeatState
 import com.simohypers.limusic.expect.ui.MediaPlayerViewWithSubtitle
 import com.simohypers.limusic.expect.ui.isLyricsBlurSupported
+import com.simohypers.limusic.expect.ui.preBlurClassicFrost
 import com.simohypers.limusic.expect.ui.toImageBitmap
 import com.simohypers.limusic.extension.elapsedLabel
 import com.simohypers.limusic.extension.lengthLabel
@@ -258,7 +259,7 @@ private fun ClassicLayout(
     Box(Modifier.fillMaxSize().background(background)) {
         // Modifier.blur does nothing before Android 12; the cover-coloured gradient stands in there.
         if (isLyricsBlurSupported()) {
-            PagerFrostedCover(state, wash = background)
+            PagerFrostedCover(state, wash = background, preBlurred = preBlurClassicFrost)
         } else {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to state.startColor.value.copy(alpha = 0.55f), 0.75f to background)))
         }
@@ -301,7 +302,7 @@ private fun ClassicLayout(
             // Before the padding, so the side gutters hold too.
             Column(Modifier.then(if (lyricsPageClose != null) Modifier.keepDragsFromSheet() else Modifier).padding(horizontal = 24.dp)) {
                 WavySeekBar(
-                    progressFraction = state.sliderValue / 100f,
+                    progressFraction = { state.sliderValue / 100f },
                     isPlaying = state.controllerState.isPlaying,
                     activeColor = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -310,19 +311,7 @@ private fun ClassicLayout(
                     onSliderChangeFinished = actions.onSliderChangeFinished,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                val waitingForNetwork by sharedViewModel.waitingForNetwork.collectAsStateWithLifecycle()
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(state.timelineState.elapsedLabel(state.sliderValue / 100f), style = typo().bodySmall, modifier = Modifier.weight(1f))
-                    if (waitingForNetwork) {
-                        Text(stringResource(Res.string.waiting_for_network), style = typo().bodySmall, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Text(
-                        state.timelineState.lengthLabel(),
-                        style = typo().bodySmall,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                TimeRow(sharedViewModel, state)
                 AnimatedVisibility(
                     visible = view == ClassicView.PLAYER || pillsShown,
                     enter = expandVertically(tween(300)) + fadeIn(tween(300)),
@@ -342,6 +331,30 @@ private fun ClassicLayout(
                 Spacer(Modifier.height(if (state.isShort) 8.dp else 12.dp))
             }
         }
+    }
+}
+
+/**
+ * Elapsed and total time under the seek bar. Its own composable because it reads the position: only
+ * this row is redone as the song plays, not the page around it.
+ */
+@Composable
+private fun TimeRow(
+    sharedViewModel: SharedViewModel,
+    state: NowPlayingContentState,
+) {
+    val waitingForNetwork by sharedViewModel.waitingForNetwork.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(state.timelineState.elapsedLabel(state.sliderValue / 100f), style = typo().bodySmall, modifier = Modifier.weight(1f))
+        if (waitingForNetwork) {
+            Text(stringResource(Res.string.waiting_for_network), style = typo().bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+        Text(
+            state.timelineState.lengthLabel(),
+            style = typo().bodySmall,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -531,7 +544,7 @@ private fun NowPlayingSongHeader(
  * With [preBlurred] (the Immersive style) each cover is blurred once when it loads, at an eighth of
  * the box's size, and drawn as a plain bitmap stretched back up (PreBlurredCover), with a live blur at
  * that size (LowResBlur) standing in until then: no full-screen RenderEffect layer per cover.
- * Classic leaves it off and keeps the live blur.
+ * Classic keeps the live blur, except on iOS ([preBlurClassicFrost]).
  */
 @Composable
 internal fun PagerFrostedCover(

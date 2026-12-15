@@ -27,6 +27,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.simohypers.limusic.expect.ui.seekBarFrameRate
 import com.simohypers.limusic.ui.theme.LocalFlatProgressBar
 import kotlin.math.roundToInt
 
@@ -43,13 +44,15 @@ import kotlin.math.roundToInt
  *   bar never fights the position updates that keep streaming in mid-scrub.
  * - The thumb morphs from a Ø14dp circle into a 6×22dp rounded bar while dragging.
  *
- * @param progressFraction current playback progress in 0..1 (shell's sliderValue / 100f).
+ * @param progressFraction current playback progress in 0..1 (shell's sliderValue / 100f). A lambda,
+ *   read only where the bar is drawn and the thumb placed, so the position moving redraws the bar
+ *   without recomposing it or its caller.
  * @param onSliderChange scrub callback on the 0..100 scale, called during drag and on tap.
  * @param onSliderChangeFinished called once when the interaction ends (commits the seek).
  */
 @Composable
 fun WavySeekBar(
-    progressFraction: Float,
+    progressFraction: () -> Float,
     isPlaying: Boolean,
     activeColor: Color,
     trackColor: Color,
@@ -62,7 +65,7 @@ fun WavySeekBar(
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var widthPx by remember { mutableIntStateOf(0) }
 
-    val displayedFraction = (if (isInteracting) dragFraction else progressFraction).coerceIn(0f, 1f)
+    val displayedFraction = { (if (isInteracting) dragFraction else progressFraction()).coerceIn(0f, 1f) }
 
     // RAW target only — never a pre-animated value. material3 1.5.0-alpha26's wavy node animates
     // amplitude ITSELF (Increasing/DecreasingAmplitudeAnimationSpec) and its update guard drops
@@ -124,7 +127,7 @@ fun WavySeekBar(
                 },
     ) {
         LinearWavyProgressIndicator(
-            progress = { displayedFraction },
+            progress = displayedFraction,
             color = activeColor,
             trackColor = trackColor,
             // No wave on the empty part of the track, and none at progress 0.
@@ -132,7 +135,8 @@ fun WavySeekBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .align(Alignment.Center),
+                    .align(Alignment.Center)
+                    .seekBarFrameRate(),
         )
         // Thumb: Ø14dp circle morphing to a 6×22dp rounded bar while dragging.
         val thumbWidthDp = (14f + (6f - 14f) * thumbMorph).dp
@@ -143,7 +147,7 @@ fun WavySeekBar(
                     .offset {
                         val thumbWidthPx = thumbWidthDp.toPx()
                         IntOffset(
-                            x = ((widthPx - thumbWidthPx) * displayedFraction).roundToInt(),
+                            x = ((widthPx - thumbWidthPx) * displayedFraction()).roundToInt(),
                             y = 0,
                         )
                     }.size(width = thumbWidthDp, height = thumbHeightDp)

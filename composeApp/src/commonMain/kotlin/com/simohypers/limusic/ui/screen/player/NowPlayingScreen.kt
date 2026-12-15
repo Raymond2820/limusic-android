@@ -308,7 +308,9 @@ fun NowPlayingScreenContent(
     // ViewModel State
     val controllerState by sharedViewModel.controllerState.collectAsStateWithLifecycle()
     val screenDataState by sharedViewModel.nowPlayingScreenData.collectAsStateWithLifecycle()
-    val timelineState by sharedViewModel.timeline.collectAsStateWithLifecycle()
+    // Not read here: the position moves 20 times a second, and reading it in this scope would redo the
+    // whole page each time. NowPlayingContentState hands it on, read where it is shown.
+    val timelineState = sharedViewModel.timeline.collectAsStateWithLifecycle()
     // Audio-delay correction, read here and applied ONLY to the lyric line below. The seek bar and
     // the elapsed-time readout keep the raw position: they report where the player is, while a
     // lyric reports what the ear is hearing, and those two are what the offset separates.
@@ -592,15 +594,18 @@ fun NowPlayingScreenContent(
     var isSliding by rememberSaveable {
         mutableStateOf(false)
     }
-    var sliderValue by rememberSaveable {
-        mutableFloatStateOf(0f)
-    }
-    LaunchedEffect(key1 = timelineState, key2 = isSliding) {
-        if (!isSliding) {
+    val sliderValueState =
+        rememberSaveable {
+            mutableFloatStateOf(0f)
+        }
+    var sliderValue by sliderValueState
+    LaunchedEffect(isSliding) {
+        if (isSliding) return@LaunchedEffect
+        snapshotFlow { timelineState.value }.collect { timeline ->
             sliderValue =
-                if (timelineState.total > 0L) {
+                if (timeline.total > 0L) {
                     // Clamped: a stale or unknown (-1) position must not push the thumb off the bar.
-                    (timelineState.current.toFloat() * 100 / timelineState.total.toFloat()).coerceIn(0f, 100f)
+                    (timeline.current.toFloat() * 100 / timeline.total.toFloat()).coerceIn(0f, 100f)
                 } else {
                     0f
                 }
@@ -671,46 +676,45 @@ fun NowPlayingScreenContent(
             }
     }
 
-    var currentLyricLineIndex by rememberSaveable {
-        mutableIntStateOf(-1)
-    }
+    val currentLyricLineIndexState =
+        rememberSaveable {
+            mutableIntStateOf(-1)
+        }
+    var currentLyricLineIndex by currentLyricLineIndexState
 
     // Canvas subtitle sync
-    LaunchedEffect(timelineState, screenDataState.lyricsData?.lyrics, lyricsOffsetMs) {
+    LaunchedEffect(screenDataState.lyricsData?.lyrics, lyricsOffsetMs) {
         val lyrics = screenDataState.lyricsData?.lyrics
         if (lyrics == null || lyrics.syncType == "UNSYNCED" || lyrics.syncType == null) {
             currentLyricLineIndex = -1
             return@LaunchedEffect
         }
         val lines = lyrics.lines ?: return@LaunchedEffect
-        val translatedLines =
-            screenDataState.lyricsData
-                ?.translatedLyrics
-                ?.first
-                ?.lines
         // What the ear is hearing right now, which is what a lyric answers to. Keyed on the offset
         // as well so dragging the setting while paused still moves the line.
-        val nowMs = timelineState.current - lyricsOffsetMs
-        if (nowMs > 0L) {
-            lines.indices.forEach { i ->
-                val startTimeMs = lines[i].startTimeMs.toLongOrNull() ?: 0L
-                val endTimeMs =
-                    if (i < lines.size - 1) {
-                        lines[i + 1].startTimeMs.toLongOrNull() ?: 0L
-                    } else {
-                        startTimeMs + 60000
+        snapshotFlow { timelineState.value.current }.collect { current ->
+            val nowMs = current - lyricsOffsetMs
+            if (nowMs > 0L) {
+                lines.indices.forEach { i ->
+                    val startTimeMs = lines[i].startTimeMs.toLongOrNull() ?: 0L
+                    val endTimeMs =
+                        if (i < lines.size - 1) {
+                            lines[i + 1].startTimeMs.toLongOrNull() ?: 0L
+                        } else {
+                            startTimeMs + 60000
+                        }
+                    if (nowMs in startTimeMs..endTimeMs) {
+                        currentLyricLineIndex = i
                     }
-                if (nowMs in startTimeMs..endTimeMs) {
-                    currentLyricLineIndex = i
                 }
-            }
-            if (lines.isNotEmpty() &&
-                nowMs in 0..(lines.getOrNull(0)?.startTimeMs?.toLongOrNull() ?: 0L)
-            ) {
+                if (lines.isNotEmpty() &&
+                    nowMs in 0..(lines.getOrNull(0)?.startTimeMs?.toLongOrNull() ?: 0L)
+                ) {
+                    currentLyricLineIndex = -1
+                }
+            } else {
                 currentLyricLineIndex = -1
             }
-        } else {
-            currentLyricLineIndex = -1
         }
     }
 
@@ -727,7 +731,7 @@ fun NowPlayingScreenContent(
         NowPlayingContentState(
             screenData = screenDataState,
             controllerState = controllerState,
-            timelineState = timelineState,
+            timeline = timelineState,
             timelineFlow = sharedViewModel.timeline,
             castState = castState,
             shouldShowVideo = shouldShowVideo,
@@ -739,8 +743,8 @@ fun NowPlayingScreenContent(
             spotShadowColor = spotShadowColor,
             gradientOffset = gradientOffset,
             sliderTrackColor = sliderTrackColor,
-            sliderValue = sliderValue,
-            currentLyricLineIndex = currentLyricLineIndex,
+            slider = sliderValueState,
+            lyricLineIndex = currentLyricLineIndexState,
             // A short window has no room for a canvas, so nothing hides the controls for one.
             showControlLayout = showHideControlLayout || isShort,
             controlLayoutAlpha = controlLayoutAlpha,
@@ -910,12 +914,14 @@ fun NowPlayingScreenContent(
 
     if (showComments) {
         nowPlayingVideoId?.let { videoId ->
+            // Only the length: the position would redo this page on every tick.
+            val durationMs by remember { derivedStateOf { timelineState.value.total } }
             CommentsSheet(
                 videoId = videoId,
                 title = screenDataState.nowPlayingTitle,
-                durationMs = timelineState.total,
+                durationMs = durationMs,
                 onSeek = { secs ->
-                    val total = timelineState.total
+                    val total = timelineState.value.total
                     if (total > 0) sharedViewModel.onUIEvent(UIEvent.UpdateProgress((secs * 1000f * 100 / total).coerceIn(0f, 100f)))
                 },
                 onDismiss = { showComments = false },

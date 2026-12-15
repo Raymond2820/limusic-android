@@ -40,9 +40,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -75,6 +79,7 @@ import kotlinx.coroutines.ensureActive
 import org.koin.compose.koinInject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val TAG = "LimusicMiniPlayer"
 
@@ -104,11 +109,16 @@ fun LimusicMiniPlayer(
 ) {
     val nowPlaying by sharedViewModel.nowPlayingState.collectAsStateWithLifecycle()
     val control by sharedViewModel.controllerState.collectAsStateWithLifecycle()
-    val timeline by sharedViewModel.timeline.collectAsStateWithLifecycle()
+    // Read only where the progress line is drawn: the position moves 20 times a second, and the mini
+    // player stays composed under the full player.
+    val timeline = sharedViewModel.timeline.collectAsStateWithLifecycle()
     val waitingForNetwork by sharedViewModel.waitingForNetwork.collectAsStateWithLifecycle()
     val song = nowPlaying?.songEntity
     val remoteDevice = rememberRemoteDevice()
-    val progress = if (timeline.total > 0L && timeline.current >= 0L) timeline.current.toFloat() / timeline.total else 0f
+    val progress = {
+        val t = timeline.value
+        if (t.total > 0L && t.current >= 0L) t.current.toFloat() / t.total else 0f
+    }
     val onBackground = MaterialTheme.colorScheme.onSurface
 
     // The queue and position the full player's pager reads, but our own PagerState: both pagers can
@@ -359,11 +369,16 @@ fun LimusicMiniPlayer(
                 .height(2.dp)
                 .background(onBackground.copy(alpha = 0.12f)),
         ) {
+            val played = MaterialTheme.colorScheme.primary
             Box(
                 Modifier
-                    .fillMaxWidth(progress.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.primary),
+                    .fillMaxSize()
+                    .drawBehind {
+                        // From the start edge and in whole pixels, as a Box of this fraction of the width sat.
+                        val width = (size.width * progress().coerceIn(0f, 1f)).roundToInt().toFloat()
+                        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+                        drawRect(played, topLeft = Offset(left, 0f), size = Size(width, size.height))
+                    },
             )
         }
     }
