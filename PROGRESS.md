@@ -8,7 +8,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 - Phase: 4 (playback)
 - Android build: passes (assembleDebug, 2026-12-14)
 - iOS build: every shared module compiles for iosSimulatorArm64; iosApp shows the real app: Home, search, artist/album/playlist/mood pages load with images (no playback); on-device cipher (QuickJS) runs on iOS; PoTokens mint in a hidden WKWebView; a stream self-test resolves a song's AAC URL and AVFoundation calls it playable; the shared `MediaServiceHandlerImpl` drives `AvPlayerAdapter` (AVPlayer): queue, next/previous, auto-advance and autoplay pass a self-test; audio session (category playback) + background audio mode: playback continues in the background (self-test); lock screen / Control Center show the song (title, artist, artwork, duration, position) and play, pause, next, previous and scrubbing work (self-test)
-- In progress: 4.5b. The Debug build is installed on the iPhone (15 Pro Max, UDID 00008130-0001705A3C90001C) but iOS refuses to launch it until the developer profile is trusted: on the phone, Settings > General > VPN & Device Management > the Apple Development profile > Trust (and Settings > Privacy & Security > Developer Mode on, if asked). Then launch and do the by-ear checks in 4.5b.
+- In progress: 4.5b. The app runs on the iPhone (15 Pro Max, UDID 00008130-0001705A3C90001C); background playback, auto-advance while locked and the lock screen buttons are confirmed (see 4.5b). Still to check by ear/hand: the rest of 4.5b, and that synced lyrics now keep up with the vocals (4.6).
 
 ## Next up
 
@@ -56,6 +56,11 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 4.4 Lock screen: MPNowPlayingInfoCenter + MPRemoteCommandCenter
 - [x] 4.5a Builds, signs (Personal Team) and installs on a real iPhone
 - [ ] 4.5b Launches on the iPhone and keeps playing with the screen locked; by-ear/by-hand checks from Known issues (seek position, song not cut short, lock screen + AirPods buttons, interruptions, headphones out, PoToken/WEB_REMIX on device)
+  - Confirmed on the iPhone (2026-12-14): the app launches; playback continues in the background; it auto-advances to the next song while locked; lock screen play, pause, next, previous and scrubbing all work.
+  - Still to check: seek lands where YouTube's does, song not cut short, AirPods buttons, interruptions, headphones out, PoToken/WEB_REMIX on device.
+- [x] 4.6 Synced lyrics in step with the vocals (they trailed by a constant fraction of a second, same on speaker and AirPods)
+  - Cause: the handler's progress loop (the position lyrics read) ticks every 50 ms only while `AppVisible` is true, else once a second. Only Android's MainActivity set it, so on iOS lyrics got a new position once a second. The 250 ms adapter poll isn't on that path: `currentPosition` reads AVPlayer's clock on each call. No outputLatency compensation.
+  - Fix: composeApp iosMain `AppVisibility.kt` (`trackAppVisibility()`, called in `startLimusic()`) sets `AppVisible` true on did-become-active / will-enter-foreground, false on did-enter-background. Foreground: 50 ms ticks; background: 1 s (as on Android). Android unchanged.
 
 ### Phase 5: the rest (reorder as you like)
 - [ ] 5.1 Sign-in (WKWebView cookies)
@@ -96,6 +101,7 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 - Lock screen (4.4): `NowPlayingCenter` (core/data iosMain mediaservice, Koin single, started in `startLimusic()`) is a `MediaPlayerListener` on the handler's player. It sets MPNowPlayingInfoCenter on item change, timeline change, play/pause, state change and seek (rate 0 when not playing; iOS moves the scrubber itself), and loads the artwork with NSURLSession (http upgraded to https for ATS; a failed load is retried on the next update). Remote commands: play, pause and seek go to the player, next/previous go through `handler.onPlayerEvent` (Previous restarts after 3 s), as on Android. ±15 s skip commands are disabled so the lock screen shows next/previous. No like/shuffle/repeat commands (Android's notification has them).
 - Now playing self-test: `SIMCTL_CHILD_LIMUSIC_SELFTEST_NOWPLAYING=1` runs composeApp iosMain `NowPlayingSelfTest.kt`: 2-song queue, checks the info (title, duration, rate, artwork), then runs the remote-command code (pause, toggle, seek 60 s, next, previous); `Now playing self-test: PASS/FAIL` in app.log. Wrap with `perl -e 'alarm 150; ...'`. It can't press the real lock screen buttons; do that by hand in 4.5.
 - Device (4.5a): `DEVELOPMENT_TEAM: 42J5WW47DF` (Personal Team) is in iosApp/project.yml project settings. Build: `cd iosApp && xcodebuild -project iosApp.xcodeproj -scheme iosApp -configuration Debug -destination 'id=00008130-0001705A3C90001C' -derivedDataPath build -allowProvisioningUpdates build -quiet` (~6 min cold); install: `xcrun devicectl device install app --device 00008130-0001705A3C90001C build/Build/Products/Debug-iphoneos/Limusic.app`; launch: `xcrun devicectl device process launch --device <udid> com.raymond.limusic` (add `--console` for output; env vars for self-tests via `--environment-variables '{"LIMUSIC_SELFTEST_PLAYER":"1"}'`). Personal Team profiles expire after 7 days: rebuild and reinstall then.
+- `AppVisible` (`:common`) on iOS is driven by `trackAppVisibility()` (composeApp iosMain AppVisibility.kt) from UIApplication notifications; inactive (Control Center, banners) still counts as visible, only background turns it off. ListenTogetherClient also reads it.
 - Quick run check: install the built .app, `xcrun simctl launch --console-pty booted com.raymond.limusic`, and grep the output for `Uncaught Kotlin exception`.
 
 ## Known issues
@@ -133,7 +139,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  2.2  iOS startup: startLimusic() starts Koin from iOSApp.init, MainViewController shows App(); idle media handler/download/cache, Brotli + Extractor no longer crash at start; Home loads in sim; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
 2026-12-14  2.3  search/browse verified via new XCUITest walkthrough (artist, album, playlist, mood load with images); Search mood grid 2 columns on iOS (was Android-only check); updater off on iOS (no banner); Home subtitle "misalignment" is marquee; iOS + host tests + assembleDebug OK (AppearanceTest pre-existing)
 2026-12-14  3.1  iOS Extractor: real cipher (FaradayCipherEngine/QuickJS on a 32 MB-stack NSThread), iOS-only WebM audio filter so AVPlayer gets AAC 141/140; iOS sim tests (QuickJsIosTest) + host tests + composeApp iOS compile + assembleDebug OK
 2026-12-14  3.2  iOS PoToken minter: WKWebView port of WebPoTokenMinter (bridge shim, CSP, Ktor), wired into iOS Extractor + env-gated self-test; sim mints session/video pair (IT 65-66 B, rejected class); iOS + host tests + assembleDebug OK
@@ -143,3 +148,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-14  4.3  PlaybackAudioSession (category playback, activate on play, interruption pause/resume, headphones-out pause, media-services reset) in AvPlayerAdapter; UIBackgroundModes audio; background self-test PASS in sim (25 s played backgrounded); data+composeApp iOS compile, assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.4  NowPlayingCenter (MPNowPlayingInfoCenter + MPRemoteCommandCenter: play/pause/toggle/next/previous/scrub, artwork via NSURLSession) started at launch; now playing self-test PASS in sim; data+composeApp iOS compile, assembleDebug OK, host tests: data OK, composeApp 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.5a  DEVELOPMENT_TEAM in project.yml; Debug build signed (Personal Team) and installed on the iPhone via devicectl; launch refused until the profile is trusted on the phone (4.5b)
+2026-12-14  4.6  lyrics lag on iOS: AppVisible was never set on iOS, so the handler's position tick ran at 1 s; trackAppVisibility() (UIApplication notifications) gives 50 ms in foreground, 1 s in background; 4.5b: background, locked auto-advance and lock screen controls confirmed on the iPhone; built, installed and launched on the iPhone

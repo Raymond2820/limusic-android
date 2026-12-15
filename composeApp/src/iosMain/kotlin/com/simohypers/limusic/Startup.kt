@@ -40,6 +40,8 @@ fun startLimusic() {
         )
         loadKoinModules(viewModelModule)
     }
+    // MainActivity's onStart/onStop: the 50 ms position tick that lyrics follow needs it.
+    trackAppVisibility()
     // Android's MediaSession: lock screen, Control Center and headphone controls.
     KoinPlatformTools.defaultContext().get().get<NowPlayingCenter>().start()
     maybeSelfTestStream()

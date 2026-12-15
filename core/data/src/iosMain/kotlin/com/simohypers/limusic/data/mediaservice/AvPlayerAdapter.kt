@@ -108,7 +108,8 @@ fun streamRepositoryResolver(
  *
  * AVFoundation is driven from the main thread (as ExoPlayer is on Android), so every method is
  * expected to be called there. Playback state, playing and loading are read by a 250 ms poll and
- * reported on change; KVO from Kotlin/Native is not worth its weight for that.
+ * reported on change; KVO from Kotlin/Native is not worth its weight for that. The position is not
+ * polled: [currentPosition] reads AVPlayer's clock on every call (the handler's 50 ms tick).
  *
  * Duration comes from the stream URL's `dur` parameter when it has one: AVFoundation reports twice
  * the real length for googlevideo's itag 140 (see PROGRESS.md, Known issues).
