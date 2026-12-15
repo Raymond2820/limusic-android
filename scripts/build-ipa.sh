@@ -25,9 +25,10 @@ xcodegen generate --quiet
 
 # The Release Kotlin/Native link runs out of heap with gradle.properties' 5 GB, so link it here with
 # more. Xcode's pre-build step (embedAndSignAppleFrameworkForXcode) then finds it up to date.
-# Override with IPA_GRADLE_XMX=10g if it still runs out.
+# Override with IPA_GRADLE_XMX=10g if it still runs out. --no-daemon: a daemon kept from an earlier
+# Release link starts the next one with its old generation already full and spends it in GC.
 echo "==> Kotlin framework (Release, iosArm64, -Xmx${IPA_GRADLE_XMX:-8g})"
-(cd .. && ./gradlew -q \
+(cd .. && ./gradlew -q --no-daemon \
   -Dorg.gradle.jvmargs="-Xmx${IPA_GRADLE_XMX:-8g} -XX:+UseParallelGC" \
   :composeApp:linkReleaseFrameworkIosArm64)
 
