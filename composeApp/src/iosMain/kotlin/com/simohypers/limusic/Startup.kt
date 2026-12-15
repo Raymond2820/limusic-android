@@ -2,6 +2,7 @@ package com.simohypers.limusic
 
 import com.simohypers.limusic.common.AppIdentity
 import com.simohypers.limusic.data.di.loader.loadAllModules
+import com.simohypers.limusic.data.mediaservice.NowPlayingCenter
 import com.simohypers.limusic.di.viewModelModule
 import com.simohypers.limusic.lastfm.configLastfm
 import com.simohypers.limusic.logger.Logger
@@ -39,8 +40,11 @@ fun startLimusic() {
         )
         loadKoinModules(viewModelModule)
     }
+    // Android's MediaSession: lock screen, Control Center and headphone controls.
+    KoinPlatformTools.defaultContext().get().get<NowPlayingCenter>().start()
     maybeSelfTestStream()
     maybeSelfTestPlayer()
     maybeSelfTestQueue()
     maybeSelfTestBackground()
+    maybeSelfTestNowPlaying()
 }
