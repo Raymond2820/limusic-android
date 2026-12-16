@@ -34,3 +34,6 @@ sentry.properties
 /iosApp/iosApp.xcodeproj/
 /iosApp/build/
 xcuserdata/
+# iOS personal identifiers (Team ID, device UDID, LiveContainer id)
+/iosApp/Local.xcconfig
+/iosApp/local.env
