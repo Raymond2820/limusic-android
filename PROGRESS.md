@@ -75,7 +75,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 
 - [x] 4.10 No song played in the LiveContainer install of the 4.9 .ipa: every client refused (WEB_REMIX and TVHTML5_SIMPLY 403 at googlevideo, VISIONOS 400 FAILED_PRECONDITION at /player)
   - Cause: the visitor id. About 1 in 20 fresh ids from sw.js_data are refused by VISIONOS for every video (measured from the Mac, 2026-12-15), and the app keeps its first id for good (#115), so an unlucky install never gets its only working fallback. The phone's id failed from the Mac too; fresh ones, an empty one and the default worked.
-  - Fix (shared, Android too): `YouTube.visionOsPlayer` replaces the id once on 400 FAILED_PRECONDITION and retries; `onVisitorDataRenewed` (set in CommonRepositoryImpl) saves the new one. Checked in the simulator with the phone's bad id planted: replaced, VISIONOS played, new id saved.
+  - Fix (shared, Android too): `YouTube.visionOsPlayer` replaces the id once on 400 FAILED_PRECONDITION and retries; `onVisitorDataRenewed` (set in CommonRepositoryImpl) saves the new one. Checked in the simulator with the phone's bad id planted: replaced, VISIONOS played, new id saved. On the iPhone (4.10 .ipa via SideStore, fresh data) playback works, but that install drew a good id, so the renewal itself has only run in the simulator.
   - Logs inside LiveContainer: `xcrun devicectl device copy from --device <udid> --domain-type appDataContainer --domain-identifier com.kdt.livecontainer.AXX867TWB4 --source "Documents/Data/Application/<LCDataUUID>/Library/Application Support/logs/app.log" --destination app.log` (LCDataUUID from `Documents/Applications/com.raymond.limusic.app/LCAppInfo.plist`).
 
 ### Phase 5: the rest (reorder as you like)
