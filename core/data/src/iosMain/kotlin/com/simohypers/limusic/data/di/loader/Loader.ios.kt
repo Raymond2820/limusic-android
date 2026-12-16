@@ -34,7 +34,7 @@ actual fun loadMediaService() {
             single<MediaPlayerInterface> { AvPlayerAdapter(streamRepositoryResolver(get(), get())) }
             // Lock screen / Control Center; startLimusic() starts it once Koin is up.
             single { NowPlayingCenter(get<MediaPlayerHandler>()) }
-            single<DownloadHandler> { IosDownloadHandler(get(), get(), get()) }
+            single<DownloadHandler> { IosDownloadHandler(get(), get(), get(), get()) }
             single<CacheRepository> { IosCacheRepository() }
         },
     )

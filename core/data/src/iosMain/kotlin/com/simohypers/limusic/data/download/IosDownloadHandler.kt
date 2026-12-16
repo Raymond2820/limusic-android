@@ -1,12 +1,20 @@
 package com.simohypers.limusic.data.download
 
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
+import com.simohypers.limusic.data.mediaservice.urlDuration
 import com.simohypers.limusic.domain.data.entities.DownloadState
+import com.simohypers.limusic.domain.data.model.lyrics.LyricsSource
 import com.simohypers.limusic.domain.data.entities.SongEntity
 import com.simohypers.limusic.domain.data.model.download.DownloadQueue
 import com.simohypers.limusic.domain.data.player.PlaybackRefusals
 import com.simohypers.limusic.domain.extension.now
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
+import com.simohypers.limusic.domain.repository.LyricsCanvasRepository
 import com.simohypers.limusic.domain.repository.SongRepository
 import com.simohypers.limusic.domain.repository.StreamRepository
 import com.simohypers.limusic.ktorext.getEngine
@@ -59,8 +67,12 @@ import kotlin.time.TimeSource
  * The queue outlives the process as a list of ids in DataStore; [resumeLeftovers] restarts it.
  * Song rows carry the state the UI reads, written in batches as on Android.
  *
- * Not yet (5.4b/c): offline playback of the files, covers and lyrics, downloads that go on with
- * the app in the background, Wi-Fi only, retry on reconnect, the finish notification, twins.
+ * A finished song's cover goes into the image disk cache and its lyrics into the lyrics table, as
+ * on Android, so both show offline; AvPlayerAdapter plays the file ([streamRepositoryResolver]).
+ *
+ * Not yet (5.4c): downloads that go on with the app in the background, Wi-Fi only, retry on
+ * reconnect, the finish notification, twins, and the backfill of covers and lyrics for songs
+ * downloaded before they were saved (Android's saveMissing, which waits for the network).
  *
  * All state below is touched on the main thread only; the network and file work runs on IO.
  */
@@ -68,6 +80,7 @@ internal class IosDownloadHandler(
     private val dataStoreManager: DataStoreManager,
     private val streamRepository: StreamRepository,
     private val songRepository: SongRepository,
+    private val lyricsCanvasRepository: LyricsCanvasRepository,
 ) : DownloadHandler {
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -81,6 +94,7 @@ internal class IosDownloadHandler(
         }
 
     private val resolveLock = Mutex()
+    private val lyricsLock = Mutex()
     private var lastLookupAt: TimeSource.Monotonic.ValueTimeMark? = null
 
     // Queued and in flight, in the order asked for.
@@ -276,6 +290,7 @@ internal class IosDownloadHandler(
         if (error == null) {
             finished = finished + id
             _queue.update { it.copy(done = it.done + 1) }
+            ioScope.launch { saveExtras(id) }
         } else {
             // Never the message: it can hold a stream URL, and that has the IP in it.
             Logger.w(TAG, "$id failed: ${error::class.simpleName}")
@@ -387,7 +402,7 @@ internal class IosDownloadHandler(
                     else -> throw DownloadException("HTTP ${status.value}")
                 }
         }
-        DownloadFiles.finish(id)
+        DownloadFiles.finish(id, urlDuration(url))
         Logger.i(TAG, "$id downloaded, ${position / 1024} KB")
     }
 
@@ -417,6 +432,41 @@ internal class IosDownloadHandler(
         if (url == null || url.contains(".m3u8") || url.contains("/manifest/")) throw DownloadException("No stream for $id")
         return withoutRangeParam(url)
     }
+
+    /** The finished song's cover and lyrics, so it shows them offline too. */
+    private suspend fun saveExtras(id: String) {
+        val song = songRepository.getSongById(id).firstOrNull() ?: return
+        saveCover(song.thumbnails)
+        saveLyrics(song)
+    }
+
+    /**
+     * The cover into Coil's disk cache under its plain URL, the key every screen reads (Android's
+     * saveCover). Coil's iOS disk cache lives in Caches, which iOS may purge when storage runs low.
+     */
+    private suspend fun saveCover(url: String?) {
+        if (url.isNullOrEmpty()) return
+        val loader = SingletonImageLoader.get(PlatformContext.INSTANCE)
+        // The player falls back to hqdefault when a video has no maxresdefault.
+        val fallback = url.replace("maxresdefault", "hqdefault")
+        if (setOf(url, fallback).any { key -> loader.diskCache?.openSnapshot(key)?.use { true } == true }) return
+        val request = ImageRequest.Builder(PlatformContext.INSTANCE).memoryCachePolicy(CachePolicy.DISABLED)
+        if (loader.execute(request.data(url).build()) is ErrorResult && fallback != url) loader.execute(request.data(fallback).build())
+    }
+
+    /**
+     * The song's lyrics into the table the player reads first (Android's saveLyrics): only for a song
+     * with no row yet, hit or miss, one at a time and [LOOKUP_GAP_MS] apart.
+     */
+    private suspend fun saveLyrics(song: SongEntity) =
+        lyricsLock.withLock {
+            if (PlaybackRefusals.blocked.value != null || lyricsCanvasRepository.getSavedLyrics(song.videoId).first() != null) return@withLock
+            val artist = song.artistName?.firstOrNull { !it.contains("Various Artists") }.orEmpty()
+            val order = LyricsSource.order(dataStoreManager.lyricsProviders.first())
+            runCatching { lyricsCanvasRepository.getLyrics(song.videoId, song.title, artist, song.albumName, song.durationSeconds, order) }
+                .onFailure { if (it is CancellationException) throw it }
+            delay(LOOKUP_GAP_MS)
+        }
 
     private fun songState(id: String): Int =
         when (id) {

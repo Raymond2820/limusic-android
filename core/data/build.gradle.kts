@@ -88,6 +88,12 @@ kotlin {
             }
         }
 
+        iosMain {
+            dependencies {
+                // Downloads save covers into the app's image disk cache (Android does it in media3).
+                implementation(libs.coil)
+            }
+        }
     }
 }
 

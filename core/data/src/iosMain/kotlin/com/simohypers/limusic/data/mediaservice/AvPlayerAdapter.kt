@@ -1,6 +1,7 @@
 package com.simohypers.limusic.data.mediaservice
 
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
+import com.simohypers.limusic.data.download.DownloadFiles
 import com.simohypers.limusic.domain.data.player.GenericMediaItem
 import com.simohypers.limusic.domain.data.player.GenericPlaybackParameters
 import com.simohypers.limusic.domain.data.player.PlayerConstants
@@ -79,9 +80,11 @@ fun interface StreamUrlResolver {
 }
 
 /**
- * Resolves the way Android's ResolvingDataSource does (Media3ServiceModule): the saved format's URL
- * while it is fresh and not 403, else StreamRepository.getStream and its client chain. iOS plays
- * audio only for now, so a "Video"-prefixed id resolves the song's audio.
+ * Resolves the way Android's ResolvingDataSource does (Media3ServiceModule): a downloaded song's
+ * file first (Android reads its download cache the same way), else the saved format's URL while it
+ * is fresh and not 403, else StreamRepository.getStream and its client chain. A retry skips the file,
+ * so a damaged one falls back to streaming. iOS plays audio only for now, so a "Video"-prefixed id
+ * resolves the song's audio (and its download).
  */
 fun streamRepositoryResolver(
     streamRepository: StreamRepository,
@@ -90,6 +93,9 @@ fun streamRepositoryResolver(
     StreamUrlResolver { item, retry ->
         item.uri?.takeIf { it.startsWith("file:") }?.let { return@StreamUrlResolver it }
         val videoId = item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
+        if (!retry) {
+            DownloadFiles.finishedFile(videoId)?.let { return@StreamUrlResolver NSURL.fileURLWithPath(it.toString()).absoluteString }
+        }
         if (retry) {
             streamRepository.invalidateFormat(videoId)
         } else {
@@ -111,8 +117,9 @@ fun streamRepositoryResolver(
  * reported on change; KVO from Kotlin/Native is not worth its weight for that. The position is not
  * polled: [currentPosition] reads AVPlayer's clock on every call (the handler's 50 ms tick).
  *
- * Duration comes from the stream URL's `dur` parameter when it has one: AVFoundation reports twice
- * the real length for googlevideo's itag 140 (see PROGRESS.md, Known issues).
+ * Duration comes from the stream URL's `dur` parameter when it has one, or for a downloaded file the
+ * length saved beside it: AVFoundation reports twice the real length for googlevideo's itag 140,
+ * streamed or downloaded (see PROGRESS.md, Known issues).
  */
 @OptIn(ExperimentalForeignApi::class)
 class AvPlayerAdapter(
@@ -592,8 +599,9 @@ class AvPlayerAdapter(
                     reportError(ERROR_NO_STREAM, "ERROR_CODE_IO_FILE_NOT_FOUND", "No stream for ${item.mediaId}")
                     return@launch
                 }
-                urlDurationMs = urlDuration(url)
-                Logger.i(TAG, "loading ${item.mediaId}${if (retry) " (retry)" else ""}, itag ${queryParam(url, "itag")}, dur ${urlDurationMs} ms")
+                urlDurationMs = if (nsUrl.fileURL) nsUrl.path?.let(DownloadFiles::lengthMsOf) ?: 0 else urlDuration(url)
+                val source = if (nsUrl.fileURL) "downloaded file" else "itag ${queryParam(url, "itag")}"
+                Logger.i(TAG, "loading ${item.mediaId}${if (retry) " (retry)" else ""}, $source, dur ${urlDurationMs} ms")
                 val playerItem = AVPlayerItem(uRL = nsUrl)
                 observe(playerItem)
                 player.replaceCurrentItemWithPlayerItem(playerItem)
@@ -731,17 +739,18 @@ class AvPlayerAdapter(
         const val ERROR_PLAYBACK_FAILED = 2004
 
         fun secondsToMs(seconds: Double): Long = if (seconds.isNaN() || seconds.isInfinite() || seconds < 0) 0 else (seconds * 1000).toLong()
-
-        fun queryParam(
-            url: String,
-            name: String,
-        ): String? =
-            url
-                .substringAfter('?', "")
-                .split('&')
-                .firstOrNull { it.startsWith("$name=") }
-                ?.substringAfter('=')
-
-        fun urlDuration(url: String): Long = queryParam(url, "dur")?.toDoubleOrNull()?.let { (it * 1000).toLong() } ?: 0
     }
 }
+
+internal fun queryParam(
+    url: String,
+    name: String,
+): String? =
+    url
+        .substringAfter('?', "")
+        .split('&')
+        .firstOrNull { it.startsWith("$name=") }
+        ?.substringAfter('=')
+
+/** The stream URL's `dur` parameter in ms, or 0 when it has none. */
+internal fun urlDuration(url: String): Long = queryParam(url, "dur")?.toDoubleOrNull()?.let { (it * 1000).toLong() } ?: 0

@@ -1,10 +1,19 @@
 package com.simohypers.limusic
 
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import com.simohypers.limusic.common.Config
+import com.simohypers.limusic.data.mediaservice.AvPlayerAdapter
+import com.simohypers.limusic.data.mediaservice.streamRepositoryResolver
 import com.simohypers.limusic.domain.data.entities.DownloadState
 import com.simohypers.limusic.domain.data.entities.SongEntity
+import com.simohypers.limusic.domain.data.player.GenericMediaItem
+import com.simohypers.limusic.domain.data.player.GenericMediaMetadata
+import com.simohypers.limusic.domain.data.player.PlayerConstants
+import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
 import com.simohypers.limusic.domain.repository.CacheRepository
+import com.simohypers.limusic.domain.repository.LyricsCanvasRepository
 import com.simohypers.limusic.domain.repository.SongRepository
 import com.simohypers.limusic.logger.Logger
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -18,15 +27,26 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.mp.KoinPlatformTools
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSProcessInfo
+import kotlin.math.abs
 
 private const val TAG = "DownloadSelfTest"
 private const val ENV = "LIMUSIC_SELFTEST_DOWNLOAD"
 private val VIDEO_IDS = listOf("dQw4w9WgXcQ", "kJQP7kiw5Fk", "fJ9rUzIMcZQ")
 
+// Title, artist and real length in seconds, so lyrics can be found and a doubled length caught.
+private val SONGS =
+    mapOf(
+        "dQw4w9WgXcQ" to Triple("Never Gonna Give You Up", "Rick Astley", 213),
+        "kJQP7kiw5Fk" to Triple("Despacito", "Luis Fonsi", 282),
+        "fJ9rUzIMcZQ" to Triple("Bohemian Rhapsody", "Queen", 359),
+    )
+
 /**
  * Drives the iOS download handler as the UI does: two songs downloaded together, then a third paused
  * mid-download and resumed (it must go on from its partial file), then one removed. Each finished file
- * must be one AVFoundation can play. Logs `Download self-test: ...` to app.log, ending in PASS or FAIL.
+ * must be one AVFoundation can play. Then offline use (5.4b): the player resolves a downloaded song to
+ * its file, reports the real length (not AVFoundation's doubled one) and plays it to its end, and
+ * the song's cover and lyrics were saved. Logs `Download self-test: ...` to app.log, ending in PASS or FAIL.
  * Removes the three songs' downloads first, so it starts from nothing.
  * `SIMCTL_CHILD_LIMUSIC_SELFTEST_DOWNLOAD=1 xcrun simctl launch booted com.raymond.limusic`.
  */
@@ -50,7 +70,8 @@ internal fun maybeSelfTestDownload() {
             Logger.i(TAG, "Download self-test: ${if (ok) "ok" else "FAIL"} $what (queue ${downloads.queue.value})")
         }
 
-        suspend fun state(id: String) = songs.getSongById(id).firstOrNull()?.downloadState
+        // A song with no row yet is not downloaded.
+        suspend fun state(id: String) = songs.getSongById(id).firstOrNull()?.downloadState ?: DownloadState.STATE_NOT_DOWNLOADED
 
         suspend fun reaches(
             id: String,
@@ -97,6 +118,8 @@ internal fun maybeSelfTestDownload() {
         val playable = avPlayable("file://$dir/${third.videoId}.m4a")
         expect(playable.startsWith("playable"), "${third.videoId} AVURLAsset $playable")
 
+        checkOffline(second, failures)
+
         val before = cache.getCacheSize(Config.DOWNLOAD_CACHE)
         downloads.removeDownload(first.videoId)
         expect(reaches(first.videoId, DownloadState.STATE_NOT_DOWNLOADED, 10_000), "${first.videoId} removed")
@@ -108,15 +131,74 @@ internal fun maybeSelfTestDownload() {
     }
 }
 
+/** A downloaded song as it is used offline: played from its file at its real length, cover and lyrics saved. */
+private suspend fun checkOffline(
+    song: SongEntity,
+    failures: MutableList<String>,
+) {
+    val koin = KoinPlatformTools.defaultContext().get()
+    val player = koin.get<MediaPlayerHandler>().player
+    val av = player as? AvPlayerAdapter
+
+    fun expect(
+        ok: Boolean,
+        what: String,
+    ) {
+        if (!ok) failures += what
+        Logger.i(TAG, "Download self-test: ${if (ok) "ok" else "FAIL"} $what")
+    }
+
+    suspend fun waitFor(
+        timeoutMs: Long,
+        condition: suspend () -> Boolean,
+    ): Boolean =
+        withTimeoutOrNull(timeoutMs) {
+            while (!condition()) delay(250)
+            true
+        } ?: false
+
+    val id = song.videoId
+    val item = GenericMediaItem(id, id, GenericMediaMetadata(title = song.title))
+    val url = streamRepositoryResolver(koin.get(), koin.get()).resolve(item, retry = false)
+    expect(url?.startsWith("file://") == true && url.endsWith("/$id.m4a"), "$id resolves to its file (${url?.take(8)}...)")
+
+    player.setMediaItem(item)
+    player.play()
+    expect(waitFor(15_000) { player.isPlaying }, "$id plays from the file")
+    val real = song.durationSeconds * 1000L
+    val duration = player.duration
+    expect(abs(duration - real) < 3_000, "$id duration $duration ms, real $real ms; ${av?.avDiagnostics()}")
+    if (duration > 10_000) {
+        player.seekTo(duration - 4_000)
+        expect(waitFor(20_000) { player.playbackState == PlayerConstants.STATE_ENDED }, "$id ends at its real end (${player.currentPosition} ms)")
+    }
+    player.stop()
+
+    // The handler saves the cover of the song's row, which an earlier run may have saved differently.
+    val cover = koin.get<SongRepository>().getSongById(id).firstOrNull()?.thumbnails ?: song.thumbnails!!
+    val keys = setOf(cover, cover.replace("maxresdefault", "hqdefault"))
+    val loader = SingletonImageLoader.get(PlatformContext.INSTANCE)
+    expect(
+        waitFor(30_000) { keys.any { loader.diskCache?.openSnapshot(it)?.use { true } == true } },
+        "$id cover in the image disk cache (${cover.substringAfterLast('/')}, cache ${loader.diskCache?.size} bytes)",
+    )
+    val lyrics = koin.get<LyricsCanvasRepository>()
+    expect(waitFor(30_000) { lyrics.getSavedLyrics(id).firstOrNull() != null }, "$id lyrics row saved")
+    val saved = lyrics.getSavedLyrics(id).firstOrNull()
+    Logger.i(TAG, "Download self-test: $id lyrics ${if (saved?.error == false) "found" else "missed"}")
+}
+
 private fun song(videoId: String) =
     SongEntity(
         videoId = videoId,
         duration = "",
-        durationSeconds = 0,
+        durationSeconds = SONGS.getValue(videoId).third,
+        artistName = listOf(SONGS.getValue(videoId).second),
+        thumbnails = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
         isAvailable = true,
         isExplicit = false,
         likeStatus = "INDIFFERENT",
-        title = "Download self-test $videoId",
+        title = SONGS.getValue(videoId).first,
         videoType = "MUSIC_VIDEO_TYPE_OMV",
         category = null,
         resultType = null,
