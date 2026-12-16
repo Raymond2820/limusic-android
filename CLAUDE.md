@@ -73,7 +73,7 @@ A personal iOS port of Limusic. Android must keep building and working.
 - At the start of a session, read PROGRESS.md and do ONE task: the one under "In progress", or the first unchecked one.
 - Don't start a second task in the same session. Stop after the first one and say it's done.
 - If the task turns out too big for one session, split it in PROGRESS.md, do the first piece, and stop.
-- Before stopping for any reason (done, stuck, or running low), update PROGRESS.md: tick the task, add a log line, and write any notes the next session needs. If unfinished, put exactly where you left off under "In progress".
+- Before stopping for any reason (done, stuck, or running low), update PROGRESS.md: tick the task, add a log line, and write any notes the next session needs (in `docs/ios-notes.md`). If unfinished, put exactly where you left off under "In progress".
 - Commit at the end of each task: `ios: <task id> <short description>`.
 
 ## Keeping usage low

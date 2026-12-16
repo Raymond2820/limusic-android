@@ -1,0 +1,5 @@
+// Signing settings for iosApp, applied to Debug and Release (see configFiles in project.yml).
+// Your Team ID goes in iosApp/Local.xcconfig, which is gitignored. Create it with one line:
+//   DEVELOPMENT_TEAM = <your Team ID>
+// Without it the project still generates; unsigned builds (scripts/build-ipa.sh) still work.
+#include? "Local.xcconfig"

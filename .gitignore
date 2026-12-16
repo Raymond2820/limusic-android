@@ -37,3 +37,6 @@ sentry.properties
 /iosApp/Local.xcconfig
 /iosApp/local.env
 xcuserdata/
+# iOS personal identifiers (Team ID, device UDID, LiveContainer id)
+/iosApp/Local.xcconfig
+/iosApp/local.env

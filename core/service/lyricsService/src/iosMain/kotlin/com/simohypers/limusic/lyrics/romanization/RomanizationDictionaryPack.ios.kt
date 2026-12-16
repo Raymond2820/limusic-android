@@ -1,6 +1,6 @@
 package com.simohypers.limusic.lyrics.romanization
 
-/** iOS has no analyzer, so there is no dictionary to download; report ready so nothing asks. */
+/** iOS reads Japanese with the system tokenizer (PlatformRomanizer.ios.kt): no dictionary to download, so report ready. */
 actual object RomanizationDictionaryPack {
     actual fun configure(directoryPath: String) = Unit
 
