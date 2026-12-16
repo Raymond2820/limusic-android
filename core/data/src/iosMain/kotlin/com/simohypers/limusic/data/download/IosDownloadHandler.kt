@@ -5,6 +5,8 @@ import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
+import com.simohypers.limusic.common.Connectivity
+import com.simohypers.limusic.common.NetworkCost
 import com.simohypers.limusic.data.mediaservice.urlDuration
 import com.simohypers.limusic.domain.data.entities.DownloadState
 import com.simohypers.limusic.domain.data.model.lyrics.LyricsSource
@@ -13,6 +15,7 @@ import com.simohypers.limusic.domain.data.model.download.DownloadQueue
 import com.simohypers.limusic.domain.data.player.PlaybackRefusals
 import com.simohypers.limusic.domain.extension.now
 import com.simohypers.limusic.domain.manager.DataStoreManager
+import com.simohypers.limusic.domain.manager.DataStoreManager.Values.TRUE
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
 import com.simohypers.limusic.domain.repository.LyricsCanvasRepository
 import com.simohypers.limusic.domain.repository.SongRepository
@@ -39,6 +42,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -70,9 +75,14 @@ import kotlin.time.TimeSource
  * A finished song's cover goes into the image disk cache and its lyrics into the lyrics table, as
  * on Android, so both show offline; AvPlayerAdapter plays the file ([streamRepositoryResolver]).
  *
- * Not yet (5.4c): downloads that go on with the app in the background, Wi-Fi only, retry on
- * reconnect, the finish notification, twins, and the backfill of covers and lyrics for songs
- * downloaded before they were saved (Android's saveMissing, which waits for the network).
+ * Nothing runs without a working network, nor on an expensive one (cellular, a hotspot) while
+ * Wi-Fi only is on: what is in flight stops and keeps its partial file, as on a pause. A song that
+ * failed on the network keeps its partial file too and is asked for again once a network is back
+ * ([Connectivity.reconnects]), or at the next launch.
+ *
+ * Not yet (5.4c2/c3): downloads that go on with the app in the background, the finish
+ * notification, twins, and the backfill of covers and lyrics for songs downloaded before they
+ * were saved (Android's saveMissing).
  *
  * All state below is touched on the main thread only; the network and file work runs on IO.
  */
@@ -107,6 +117,14 @@ internal class IosDownloadHandler(
     private var finished = emptySet<String>()
 
     private var userPaused = false
+
+    // No working network, or Wi-Fi only on an expensive one: nothing starts, what ran stops.
+    private var offline = false
+    private var waitingForWifi = false
+
+    // Songs whose download failed on the network, not on YouTube: asked for again once a network is
+    // back, and no longer counted as failed. Kept in the saved queue, so a restart tries them too.
+    private val failedOnNetwork = LinkedHashSet<String>()
 
     // Leftovers from an earlier run wait for resumeLeftovers (the app in front) or a new download.
     private var held = true
@@ -151,6 +169,24 @@ internal class IosDownloadHandler(
                 updateQueue()
             }
         }
+        mainScope.launch {
+            ready.join()
+            combine(dataStoreManager.downloadWifiOnly, Connectivity.state, NetworkCost.expensive) { wifiOnly, network, expensive ->
+                !network.validated to (network.validated && expensive && wifiOnly == TRUE)
+            }.distinctUntilChanged().collect { (noNetwork, needWifi) ->
+                if (noNetwork != offline || needWifi != waitingForWifi) {
+                    Logger.i(TAG, if (noNetwork) "Offline: downloads wait" else if (needWifi) "Not on Wi-Fi: downloads wait" else "Network fine for downloads")
+                }
+                offline = noNetwork
+                waitingForWifi = needWifi
+                if (offline || waitingForWifi) stopAll() else pump()
+                updateQueue()
+            }
+        }
+        mainScope.launch {
+            ready.join()
+            Connectivity.reconnects().collect { retryNetworkFailures() }
+        }
     }
 
     override suspend fun downloadTracks(songs: List<SongEntity>): List<String> {
@@ -189,7 +225,7 @@ internal class IosDownloadHandler(
     override fun removeAllDownloads() {
         mainScope.launch {
             ready.join()
-            val all = queued + finished
+            val all = queued + finished + failedOnNetwork
             running.values.toList().forEach { it.cancelAndJoin() }
             withContext(Dispatchers.IO) { DownloadFiles.deleteAll() }
             forget(all)
@@ -220,7 +256,7 @@ internal class IosDownloadHandler(
 
     private suspend fun remove(ids: List<String>) {
         ready.join()
-        val gone = ids.filter { it in queued || it in finished }
+        val gone = ids.filter { it in queued || it in finished || it in failedOnNetwork }
         if (gone.isEmpty()) return
         gone.mapNotNull { running[it] }.forEach { it.cancelAndJoin() }
         withContext(Dispatchers.IO) { gone.forEach(DownloadFiles::delete) }
@@ -229,6 +265,7 @@ internal class IosDownloadHandler(
 
     private fun forget(ids: Collection<String>) {
         queued -= ids.toSet()
+        failedOnNetwork -= ids.toSet()
         finished = finished - ids.toSet()
         ids.forEach {
             inFlightStates.remove(it)
@@ -252,7 +289,7 @@ internal class IosDownloadHandler(
     }
 
     private fun pump() {
-        if (held || userPaused || PlaybackRefusals.blocked.value != null) return
+        if (held || userPaused || offline || waitingForWifi || PlaybackRefusals.blocked.value != null) return
         queued
             .asSequence()
             .filter { it !in running }
@@ -298,16 +335,36 @@ internal class IosDownloadHandler(
             if (PlaybackRefusals.reasonFor(id) != null && PlaybackRefusals.blocked.value == null) {
                 PlaybackRefusals.rememberDownloadRefusals(listOf(id))
             }
-            ioScope.launch { DownloadFiles.delete(id) }
+            if (isNetworkFailure(error)) {
+                // Its partial file stays for the retry.
+                failedOnNetwork += id
+            } else {
+                ioScope.launch { DownloadFiles.delete(id) }
+            }
         }
         write(id)
         queueChanged()
     }
 
     private fun queueChanged() {
-        savedQueue.value = queued.toList()
+        savedQueue.value = (queued + failedOnNetwork).toList()
         updateQueue()
         pump()
+    }
+
+    private fun retryNetworkFailures() {
+        if (failedOnNetwork.isEmpty()) return
+        val again = failedOnNetwork.filter { it !in finished }
+        failedOnNetwork.clear()
+        Logger.i(TAG, "Back online: retrying ${again.size} download(s) that failed on the network")
+        _queue.update { it.copy(failed = (it.failed - again.size).coerceAtLeast(0)) }
+        again.forEach {
+            queued += it
+            inFlightStates[it] = DownloadState.STATE_PREPARING
+            write(it)
+        }
+        held = false
+        queueChanged()
     }
 
     private fun setInFlightState(
@@ -365,7 +422,7 @@ internal class IosDownloadHandler(
                         // No total given: a chunk short of what was asked for is the file's end.
                         if (total == null && (code == HttpStatusCode.OK || position - start < CHUNK)) total = position
                         // An empty answer is a failure like a dropped connection, or this would loop.
-                        if (position == start && position < (total ?: Long.MAX_VALUE)) throw DownloadException("Empty response at $position")
+                        if (position == start && position < (total ?: Long.MAX_VALUE)) throw EmptyResponseException(position)
                         code
                     }
                 } catch (e: CancellationException) {
@@ -500,12 +557,14 @@ internal class IosDownloadHandler(
             val total = it.done + it.failed + remaining
             if (remaining == 0) {
                 // The batch is over: the next one counts from zero, as Android's does after its notification.
-                DownloadQueue(blocked = blocked, paused = userPaused)
+                DownloadQueue(blocked = blocked, paused = userPaused, waitingForWifi = waitingForWifi, offline = offline)
             } else {
                 it.copy(
                     remaining = remaining,
                     progress = ((it.done + it.failed + partial) / total).toFloat().coerceIn(0f, 1f),
                     paused = userPaused || blocked != null,
+                    waitingForWifi = waitingForWifi,
+                    offline = offline,
                     blocked = blocked,
                 )
             }
@@ -532,6 +591,19 @@ internal class IosDownloadHandler(
         const val QUEUE = "ios_download_queue"
     }
 }
+
+/**
+ * A failure the network caused, so worth trying again once one is back: no working network when
+ * it failed, or a connection error, timeout or cut-off answer on the way (Ktor's and Darwin's are
+ * kotlinx.io IOExceptions; a full disk is okio's and is not one).
+ */
+private fun isNetworkFailure(error: Throwable): Boolean =
+    !Connectivity.state.value.validated ||
+        generateSequence(error) { it.cause }.take(8).any { it is kotlinx.io.IOException || it is EmptyResponseException }
+
+private class EmptyResponseException(
+    position: Long,
+) : Exception("Empty response at $position")
 
 private class DownloadException(
     message: String,

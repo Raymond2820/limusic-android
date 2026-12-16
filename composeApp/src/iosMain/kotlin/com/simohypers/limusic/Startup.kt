@@ -1,6 +1,7 @@
 package com.simohypers.limusic
 
 import com.simohypers.limusic.common.AppIdentity
+import com.simohypers.limusic.common.watchConnectivity
 import com.simohypers.limusic.data.di.loader.loadAllModules
 import com.simohypers.limusic.data.mediaservice.NowPlayingCenter
 import com.simohypers.limusic.di.viewModelModule
@@ -27,6 +28,8 @@ fun startLimusic() {
 
     Logger.enableFileLogging("${appSupportDir()}/logs")
     Logger.i("App", "started $versionName${if (isDebug) " (debug build)" else ""} on iOS")
+    // Offline, back online, Wi-Fi or cellular: retries, cover reloads and Wi-Fi only downloads read it.
+    watchConnectivity()
     configLastfm(BuildKonfig.lastfmApiKey, BuildKonfig.lastfmSecret)
     startKoin {
         loadAllModules(

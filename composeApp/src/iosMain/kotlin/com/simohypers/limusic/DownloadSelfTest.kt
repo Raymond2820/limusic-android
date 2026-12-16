@@ -3,6 +3,8 @@ package com.simohypers.limusic
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import com.simohypers.limusic.common.Config
+import com.simohypers.limusic.common.Connectivity
+import com.simohypers.limusic.common.NetworkCost
 import com.simohypers.limusic.data.mediaservice.AvPlayerAdapter
 import com.simohypers.limusic.data.mediaservice.streamRepositoryResolver
 import com.simohypers.limusic.domain.data.entities.DownloadState
@@ -12,6 +14,7 @@ import com.simohypers.limusic.domain.data.player.GenericMediaMetadata
 import com.simohypers.limusic.domain.data.player.PlayerConstants
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
+import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.repository.CacheRepository
 import com.simohypers.limusic.domain.repository.LyricsCanvasRepository
 import com.simohypers.limusic.domain.repository.SongRepository
@@ -21,6 +24,7 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,7 +50,9 @@ private val SONGS =
  * mid-download and resumed (it must go on from its partial file), then one removed. Each finished file
  * must be one AVFoundation can play. Then offline use (5.4b): the player resolves a downloaded song to
  * its file, reports the real length (not AVFoundation's doubled one) and plays it to its end, and
- * the song's cover and lyrics were saved. Logs `Download self-test: ...` to app.log, ending in PASS or FAIL.
+ * the song's cover and lyrics were saved. Then the network (5.4c1): with Wi-Fi only on, a download
+ * waits on a stand-in for cellular and runs once that is gone; cut off mid-download, it stops, keeps
+ * its partial file and goes on when a network is back. Logs `Download self-test: ...` to app.log, ending in PASS or FAIL.
  * Removes the three songs' downloads first, so it starts from nothing.
  * `SIMCTL_CHILD_LIMUSIC_SELFTEST_DOWNLOAD=1 xcrun simctl launch booted com.raymond.limusic`.
  */
@@ -127,8 +133,59 @@ internal fun maybeSelfTestDownload() {
         expect(first.videoId !in cache.getAllCacheKeys(Config.DOWNLOAD_CACHE) && after < before, "file gone ($before -> $after bytes)")
         expect(downloads.queue.value.remaining == 0, "queue empty")
 
+        // The largest of the three, so it can be caught mid-download.
+        downloads.removeDownload(third.videoId)
+        expect(reaches(third.videoId, DownloadState.STATE_NOT_DOWNLOADED, 10_000), "${third.videoId} removed for the network check")
+        checkNetwork(third, downloads, failures, ::reaches, ::size, "$dir/${third.videoId}.part")
+
         Logger.i(TAG, "Download self-test: ${if (failures.isEmpty()) "PASS" else "FAIL ${failures.joinToString("; ")}"}")
     }
+}
+
+/** Wi-Fi only and a lost network hold a download back, and it goes on once they no longer do. */
+private suspend fun checkNetwork(
+    song: SongEntity,
+    downloads: DownloadHandler,
+    failures: MutableList<String>,
+    reaches: suspend (String, Int, Long) -> Boolean,
+    size: (String) -> Long,
+    part: String,
+) {
+    val dataStore = KoinPlatformTools.defaultContext().get().get<DataStoreManager>()
+
+    fun expect(
+        ok: Boolean,
+        what: String,
+    ) {
+        if (!ok) failures += what
+        Logger.i(TAG, "Download self-test: ${if (ok) "ok" else "FAIL"} $what (queue ${downloads.queue.value})")
+    }
+
+    val id = song.videoId
+    val network = Connectivity.state.value
+    expect(network.validated && !NetworkCost.expensive.value, "path monitor: online, not expensive ($network)")
+    val wifiOnly = dataStore.downloadWifiOnly.first()
+    dataStore.setDownloadWifiOnly(true)
+    NetworkCost.update(true)
+    delay(500)
+    downloads.downloadTracks(listOf(song))
+    delay(5_000)
+    expect(downloads.queue.value.waitingForWifi && size(part) == 0L, "$id waits for Wi-Fi (${size(part)} bytes)")
+    expect(reaches(id, DownloadState.STATE_PREPARING, 1_000), "$id shows as queued")
+    NetworkCost.update(false)
+    // A fast network fetches a song in a second or two: cut it off at the first bytes.
+    val started = withTimeoutOrNull(60_000) { while (size(part) < 64 * 1024) delay(10) } != null
+    Connectivity.update(null, false)
+    expect(started && !downloads.queue.value.waitingForWifi, "$id under way on Wi-Fi")
+    delay(1_500)
+    val cutAt = size(part)
+    expect(downloads.queue.value.offline && downloads.queue.value.remaining == 1, "offline, one left")
+    delay(3_000)
+    expect(size(part) == cutAt && cutAt > 0, "nothing written offline ($cutAt bytes kept)")
+    // Another network than the monitor's, as after a switch; its next update puts the real one back.
+    Connectivity.update(1L, true)
+    expect(reaches(id, DownloadState.STATE_DOWNLOADED, 180_000), "$id went on when back online and downloaded")
+    dataStore.setDownloadWifiOnly(wifiOnly == DataStoreManager.Values.TRUE)
 }
 
 /** A downloaded song as it is used offline: played from its file at its real length, cover and lyrics saved. */
