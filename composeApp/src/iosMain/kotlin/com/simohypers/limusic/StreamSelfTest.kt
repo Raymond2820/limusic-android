@@ -87,7 +87,7 @@ private suspend fun probe(url: String): String =
 
 /** What AVFoundation makes of the URL: "playable, 212 s" or why not. */
 @OptIn(ExperimentalForeignApi::class)
-private suspend fun avPlayable(url: String): String {
+internal suspend fun avPlayable(url: String): String {
     val nsUrl = NSURL.URLWithString(url) ?: return "bad URL"
     val asset = AVURLAsset(uRL = nsUrl, options = null)
     return withTimeoutOrNull(30_000) {

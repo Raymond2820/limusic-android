@@ -1,0 +1,496 @@
+package com.simohypers.limusic.data.download
+
+import com.simohypers.limusic.domain.data.entities.DownloadState
+import com.simohypers.limusic.domain.data.entities.SongEntity
+import com.simohypers.limusic.domain.data.model.download.DownloadQueue
+import com.simohypers.limusic.domain.data.player.PlaybackRefusals
+import com.simohypers.limusic.domain.extension.now
+import com.simohypers.limusic.domain.manager.DataStoreManager
+import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
+import com.simohypers.limusic.domain.repository.SongRepository
+import com.simohypers.limusic.domain.repository.StreamRepository
+import com.simohypers.limusic.ktorext.getEngine
+import com.simohypers.limusic.logger.Logger
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.lastOrNull
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okio.use
+import kotlin.concurrent.AtomicInt
+import kotlin.math.min
+import kotlin.time.TimeSource
+
+/**
+ * iOS downloads: the counterpart of Android's DownloadUtils (Media3 DownloadManager) without Media3.
+ * Each song's AAC stream is fetched into [DownloadFiles] in 4 MiB Range requests (googlevideo
+ * throttles whole-file requests to about twice real time; see Android's ChunkedDataSource), three
+ * songs at a time, resuming from the partial file after a pause, a failure or a restart.
+ *
+ * Stream URLs are looked up as Android does: the saved format while it is fresh and answers, else
+ * `getStream(isDownloading = true)`, one lookup at a time and [LOOKUP_GAP_MS] apart, never while
+ * YouTube pushes back ([PlaybackRefusals.blocked]) and never for a song it refused this run.
+ *
+ * The queue outlives the process as a list of ids in DataStore; [resumeLeftovers] restarts it.
+ * Song rows carry the state the UI reads, written in batches as on Android.
+ *
+ * Not yet (5.4b/c): offline playback of the files, covers and lyrics, downloads that go on with
+ * the app in the background, Wi-Fi only, retry on reconnect, the finish notification, twins.
+ *
+ * All state below is touched on the main thread only; the network and file work runs on IO.
+ */
+internal class IosDownloadHandler(
+    private val dataStoreManager: DataStoreManager,
+    private val streamRepository: StreamRepository,
+    private val songRepository: SongRepository,
+) : DownloadHandler {
+    private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val mainScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val http =
+        HttpClient(getEngine()) {
+            expectSuccess = false
+            install(HttpTimeout) {
+                connectTimeoutMillis = 20_000
+                socketTimeoutMillis = 30_000
+            }
+        }
+
+    private val resolveLock = Mutex()
+    private var lastLookupAt: TimeSource.Monotonic.ValueTimeMark? = null
+
+    // Queued and in flight, in the order asked for.
+    private val queued = LinkedHashSet<String>()
+    private val running = HashMap<String, Job>()
+
+    // Per song in flight: how far, in thousandths, written from IO and read on main.
+    private val progress = HashMap<String, AtomicInt>()
+    private val inFlightStates = HashMap<String, Int>()
+    private var finished = emptySet<String>()
+
+    private var userPaused = false
+
+    // Leftovers from an earlier run wait for resumeLeftovers (the app in front) or a new download.
+    private var held = true
+
+    private val pending = HashMap<String, Int>()
+    private var flushJob: Job? = null
+    private var ticker: Job? = null
+    private val savedQueue = MutableStateFlow<List<String>?>(null)
+
+    private val _queue = MutableStateFlow(DownloadQueue())
+    override val queue: StateFlow<DownloadQueue> = _queue.asStateFlow()
+
+    private val ready: Job =
+        ioScope.launch {
+            val refused = dataStoreManager.getString(REFUSED_DOWNLOADS).first().orEmpty()
+            PlaybackRefusals.rememberDownloadRefusals(refused.split(',').filter { it.isNotEmpty() })
+            val done = DownloadFiles.finished()
+            val left = dataStoreManager.getString(QUEUE).first().orEmpty().split(',').filter { it.isNotEmpty() && it !in done }
+            songRepository.reconcileDownloads(active = left, completed = done.toList())
+            withContext(Dispatchers.Main) {
+                finished = done
+                queued += left
+                left.forEach { inFlightStates[it] = DownloadState.STATE_PREPARING }
+                if (left.isNotEmpty()) Logger.i(TAG, "${left.size} download(s) left from an earlier run")
+                updateQueue()
+            }
+        }
+
+    init {
+        ioScope.launch {
+            ready.join()
+            PlaybackRefusals.refusedDownloads.collect { dataStoreManager.putString(REFUSED_DOWNLOADS, it.joinToString(",")) }
+        }
+        @OptIn(FlowPreview::class)
+        ioScope.launch {
+            savedQueue.drop(1).debounce(500).collect { ids -> ids?.let { dataStoreManager.putString(QUEUE, it.joinToString(",")) } }
+        }
+        mainScope.launch {
+            ready.join()
+            PlaybackRefusals.blocked.collect { reason ->
+                if (reason != null) stopAll() else pump()
+                updateQueue()
+            }
+        }
+    }
+
+    override suspend fun downloadTracks(songs: List<SongEntity>): List<String> {
+        if (songs.isEmpty()) return emptyList()
+        songRepository.insertSongs(songs)
+        ready.join()
+        return withContext(Dispatchers.Main) {
+            val (refused, wanted) =
+                songs
+                    .distinctBy { it.videoId }
+                    .filter { songState(it.videoId) == DownloadState.STATE_NOT_DOWNLOADED }
+                    .partition { PlaybackRefusals.reasonFor(it.videoId) != null || it.videoId in PlaybackRefusals.refusedDownloads.value }
+            wanted.forEach {
+                queued += it.videoId
+                inFlightStates[it.videoId] = DownloadState.STATE_PREPARING
+                write(it.videoId)
+            }
+            if (wanted.isNotEmpty()) {
+                Logger.i(TAG, "Queued ${wanted.size} download(s)")
+                held = false
+                queueChanged()
+            }
+            refused.map { it.videoId }
+        }
+    }
+
+    override fun removeDownload(videoId: String) {
+        mainScope.launch { remove(listOf(videoId)) }
+    }
+
+    override suspend fun releaseDownloads(videoIds: List<String>) {
+        val kept = songRepository.keptVideoIds()
+        withContext(Dispatchers.Main) { remove(videoIds.filterNot { it in kept }) }
+    }
+
+    override fun removeAllDownloads() {
+        mainScope.launch {
+            ready.join()
+            val all = queued + finished
+            running.values.toList().forEach { it.cancelAndJoin() }
+            withContext(Dispatchers.IO) { DownloadFiles.deleteAll() }
+            forget(all)
+        }
+    }
+
+    override fun setPaused(paused: Boolean) {
+        mainScope.launch {
+            userPaused = paused
+            if (paused) {
+                stopAll()
+            } else {
+                PlaybackRefusals.unblock()
+                held = false
+                pump()
+            }
+            updateQueue()
+        }
+    }
+
+    override fun resumeLeftovers() {
+        mainScope.launch {
+            ready.join()
+            held = false
+            pump()
+        }
+    }
+
+    private suspend fun remove(ids: List<String>) {
+        ready.join()
+        val gone = ids.filter { it in queued || it in finished }
+        if (gone.isEmpty()) return
+        gone.mapNotNull { running[it] }.forEach { it.cancelAndJoin() }
+        withContext(Dispatchers.IO) { gone.forEach(DownloadFiles::delete) }
+        forget(gone)
+    }
+
+    private fun forget(ids: Collection<String>) {
+        queued -= ids.toSet()
+        finished = finished - ids.toSet()
+        ids.forEach {
+            inFlightStates.remove(it)
+            progress.remove(it)
+            write(it)
+        }
+        queueChanged()
+    }
+
+    /** Stops what is in flight; it stays queued and later goes on from its partial file. */
+    private fun stopAll() {
+        running.values.forEach { it.cancel() }
+        running.clear()
+        progress.clear()
+        queued.forEach {
+            if (inFlightStates[it] != DownloadState.STATE_PREPARING) {
+                inFlightStates[it] = DownloadState.STATE_PREPARING
+                write(it)
+            }
+        }
+    }
+
+    private fun pump() {
+        if (held || userPaused || PlaybackRefusals.blocked.value != null) return
+        queued
+            .asSequence()
+            .filter { it !in running }
+            .take(MAX_PARALLEL - running.size)
+            .toList()
+            .forEach(::start)
+    }
+
+    private fun start(id: String) {
+        val done = AtomicInt(0)
+        progress[id] = done
+        running[id] =
+            ioScope.launch {
+                val error =
+                    try {
+                        fetch(id, done)
+                        null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        e
+                    }
+                withContext(Dispatchers.Main) { finish(id, error) }
+            }
+    }
+
+    private fun finish(
+        id: String,
+        error: Throwable?,
+    ) {
+        running.remove(id)
+        progress.remove(id)
+        inFlightStates.remove(id)
+        if (!queued.remove(id)) return
+        if (error == null) {
+            finished = finished + id
+            _queue.update { it.copy(done = it.done + 1) }
+        } else {
+            // Never the message: it can hold a stream URL, and that has the IP in it.
+            Logger.w(TAG, "$id failed: ${error::class.simpleName}")
+            _queue.update { it.copy(failed = it.failed + 1) }
+            if (PlaybackRefusals.reasonFor(id) != null && PlaybackRefusals.blocked.value == null) {
+                PlaybackRefusals.rememberDownloadRefusals(listOf(id))
+            }
+            ioScope.launch { DownloadFiles.delete(id) }
+        }
+        write(id)
+        queueChanged()
+    }
+
+    private fun queueChanged() {
+        savedQueue.value = queued.toList()
+        updateQueue()
+        pump()
+    }
+
+    private fun setInFlightState(
+        id: String,
+        state: Int,
+    ) = mainScope.launch {
+        if (id in running && inFlightStates[id] != state) {
+            inFlightStates[id] = state
+            write(id)
+        }
+    }
+
+    /** The song's stream into its partial file, chunk by chunk, then into place. */
+    private suspend fun fetch(
+        id: String,
+        done: AtomicInt,
+    ) {
+        var url = resolve(id, fresh = false)
+        var renewed = false
+        var total: Long? = null
+        var position = DownloadFiles.sizeOf(DownloadFiles.part(id))
+        var attempt = 0
+        setInFlightState(id, DownloadState.STATE_DOWNLOADING)
+        while (total == null || position < total) {
+            val last = position + CHUNK - 1
+            val end = total?.let { min(last, it - 1) } ?: last
+            val start = position
+            val status =
+                try {
+                    http.prepareGet(url) { header(HttpHeaders.Range, "bytes=$position-$end") }.execute { response ->
+                        val code = response.status
+                        when {
+                            code == HttpStatusCode.PartialContent -> {
+                                total = totalFromContentRange(response.headers[HttpHeaders.ContentRange]) ?: total
+                            }
+                            code == HttpStatusCode.OK -> {
+                                // The range was ignored: this is the whole file, so start it over.
+                                DownloadFiles.delete(id)
+                                position = 0
+                                total = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                            }
+                            else -> return@execute code
+                        }
+                        val channel = response.bodyAsChannel()
+                        val buffer = ByteArray(64 * 1024)
+                        DownloadFiles.appendTo(id).use { sink ->
+                            while (true) {
+                                val read = channel.readAvailable(buffer)
+                                if (read < 0) break
+                                sink.write(buffer, 0, read)
+                                position += read
+                                total?.let { done.value = (position * 1000 / it).toInt() }
+                            }
+                        }
+                        // No total given: a chunk short of what was asked for is the file's end.
+                        if (total == null && (code == HttpStatusCode.OK || position - start < CHUNK)) total = position
+                        // An empty answer is a failure like a dropped connection, or this would loop.
+                        if (position == start && position < (total ?: Long.MAX_VALUE)) throw DownloadException("Empty response at $position")
+                        code
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // A dropped connection: what arrived is kept, and the next try goes on from there.
+                    if (++attempt > MAX_RETRIES) throw e
+                    Logger.i(TAG, "$id: network error at $position, retry $attempt")
+                    delay(RETRY_DELAY_MS * attempt)
+                    position = DownloadFiles.sizeOf(DownloadFiles.part(id))
+                    continue
+                }
+                when (status) {
+                    HttpStatusCode.PartialContent, HttpStatusCode.OK -> attempt = 0
+                    HttpStatusCode.Forbidden, HttpStatusCode.Gone -> {
+                        // The URL expired or was refused: one fresh lookup, then give up.
+                        if (renewed) throw DownloadException("HTTP ${status.value}")
+                        renewed = true
+                        streamRepository.invalidateFormat(id)
+                        url = resolve(id, fresh = true)
+                    }
+                    HttpStatusCode.TooManyRequests -> {
+                        PlaybackRefusals.block(PlaybackRefusals.RATE_LIMITED)
+                        throw DownloadException("HTTP 429")
+                    }
+                    HttpStatusCode.RequestedRangeNotSatisfiable -> {
+                        // The partial file is no use (a different file, or already whole): start over once.
+                        if (position == 0L || renewed) throw DownloadException("HTTP 416")
+                        renewed = true
+                        DownloadFiles.delete(id)
+                        position = 0
+                        total = null
+                    }
+                    else -> throw DownloadException("HTTP ${status.value}")
+                }
+        }
+        DownloadFiles.finish(id)
+        Logger.i(TAG, "$id downloaded, ${position / 1024} KB")
+    }
+
+    /** A stream URL for [id], or an exception saying why there is none. */
+    private suspend fun resolve(
+        id: String,
+        fresh: Boolean,
+    ): String {
+        PlaybackRefusals.blocked.value?.let { throw DownloadException("YouTube pushed back: $it") }
+        PlaybackRefusals.reasonFor(id)?.let { throw DownloadException("YouTube refused $id") }
+        val url =
+            resolveLock.withLock {
+                if (!fresh) {
+                    val format = streamRepository.getNewFormat(id).firstOrNull()
+                    val saved = format?.audioUrl
+                    if (saved != null && format.expiredTime > now() && streamRepository.is403Url(saved).firstOrNull() == false) {
+                        return@withLock saved
+                    }
+                }
+                // A library is a thousand lookups from the listener's IP: at most one per gap.
+                lastLookupAt?.let { delay(LOOKUP_GAP_MS - it.elapsedNow().inWholeMilliseconds) }
+                if (PlaybackRefusals.blocked.value != null) return@withLock null
+                lastLookupAt = TimeSource.Monotonic.markNow()
+                streamRepository.getStream(dataStoreManager, id, isDownloading = true, isVideo = false).lastOrNull()
+            }
+        // A live or cut-off song resolves to a playlist, not a file: nothing to download.
+        if (url == null || url.contains(".m3u8") || url.contains("/manifest/")) throw DownloadException("No stream for $id")
+        return withoutRangeParam(url)
+    }
+
+    private fun songState(id: String): Int =
+        when (id) {
+            in finished -> DownloadState.STATE_DOWNLOADED
+            in queued -> inFlightStates[id] ?: DownloadState.STATE_PREPARING
+            else -> DownloadState.STATE_NOT_DOWNLOADED
+        }
+
+    /** Song states in batches: a 500-song playlist changes state about 1500 times. */
+    private fun write(id: String) {
+        pending[id] = songState(id)
+        if (flushJob?.isActive == true) return
+        flushJob =
+            mainScope.launch {
+                while (pending.isNotEmpty()) {
+                    delay(500)
+                    val batch = pending.toMap()
+                    pending.clear()
+                    batch.entries
+                        .groupBy({ it.value }, { it.key })
+                        .forEach { (state, ids) -> songRepository.updateDownloadStates(ids, state) }
+                }
+            }
+    }
+
+    private fun updateQueue() {
+        val remaining = queued.size
+        val partial = progress.values.sumOf { it.value / 1000.0 }
+        val blocked = PlaybackRefusals.blocked.value
+        _queue.update {
+            val total = it.done + it.failed + remaining
+            if (remaining == 0) {
+                // The batch is over: the next one counts from zero, as Android's does after its notification.
+                DownloadQueue(blocked = blocked, paused = userPaused)
+            } else {
+                it.copy(
+                    remaining = remaining,
+                    progress = ((it.done + it.failed + partial) / total).toFloat().coerceIn(0f, 1f),
+                    paused = userPaused || blocked != null,
+                    blocked = blocked,
+                )
+            }
+        }
+        if (remaining > 0 && ticker?.isActive != true) {
+            ticker =
+                mainScope.launch {
+                    while (queue.value.remaining > 0) {
+                        delay(1000)
+                        updateQueue()
+                    }
+                }
+        }
+    }
+
+    private companion object {
+        const val TAG = "Download"
+        const val CHUNK = 4L * 1024 * 1024
+        const val MAX_PARALLEL = 3
+        const val MAX_RETRIES = 3
+        const val RETRY_DELAY_MS = 2_000L
+        const val LOOKUP_GAP_MS = 3_000L
+        const val REFUSED_DOWNLOADS = "refused_downloads"
+        const val QUEUE = "ios_download_queue"
+    }
+}
+
+private class DownloadException(
+    message: String,
+) : Exception(message)
+
+private val RANGE_PARAM = Regex("([?&])range=\\d+-\\d*(&?)")
+
+/** The URL without its `range=a-b` query parameter, so the Range header is the only one (as Android's ChunkedDataSource). */
+internal fun withoutRangeParam(url: String): String = RANGE_PARAM.replace(url) { m -> if (m.groupValues[2].isNotEmpty()) m.groupValues[1] else "" }
+
+/** The total in `bytes 0-4194303/7654321`, or null when absent or `*`. */
+internal fun totalFromContentRange(value: String?): Long? = value?.substringAfterLast('/', "")?.toLongOrNull()

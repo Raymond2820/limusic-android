@@ -49,4 +49,5 @@ fun startLimusic() {
     maybeSelfTestQueue()
     maybeSelfTestBackground()
     maybeSelfTestNowPlaying()
+    maybeSelfTestDownload()
 }
