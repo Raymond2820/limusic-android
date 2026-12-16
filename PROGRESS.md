@@ -80,7 +80,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 
 ### Phase 5: the rest (reorder as you like)
 - [x] 5.1 Sign-in (WKWebView cookies)
-- [ ] 5.1b Sign in on the iPhone by hand: no "browser may not be secure", channel picker if several, signed-in Home/library load, Add account starts clean, Sign out/in again goes straight through
+- [x] 5.1b Sign-in confirmed by hand on the iPhone: Google sign-in with 2FA went through (no "browser may not be secure"), playlists and Liked Music loaded, Sign out then in again works. Not yet tried: Add account, the channel picker (several channels), the session refresh (only runs after Google rejects the saved cookie).
 - [ ] 5.2 Lyrics
 - [ ] 5.3 Open URL, share, clipboard
 - [ ] 5.4 Downloads
@@ -158,7 +158,6 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 
 ## Log (last 10)
 
-2026-12-14  4.3  PlaybackAudioSession (category playback, activate on play, interruption pause/resume, headphones-out pause, media-services reset) in AvPlayerAdapter; UIBackgroundModes audio; background self-test PASS in sim (25 s played backgrounded); data+composeApp iOS compile, assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.4  NowPlayingCenter (MPNowPlayingInfoCenter + MPRemoteCommandCenter: play/pause/toggle/next/previous/scrub, artwork via NSURLSession) started at launch; now playing self-test PASS in sim; data+composeApp iOS compile, assembleDebug OK, host tests: data OK, composeApp 75/76 (AppearanceTest pre-existing)
 2026-12-14  4.5a  DEVELOPMENT_TEAM in project.yml; Debug build signed (Personal Team) and installed on the iPhone via devicectl; launch refused until the profile is trusted on the phone (4.5b)
 2026-12-14  4.6  lyrics lag on iOS: AppVisible was never set on iOS, so the handler's position tick ran at 1 s; trackAppVisibility() (UIApplication notifications) gives 50 ms in foreground, 1 s in background; 4.5b: background, locked auto-advance and lock screen controls confirmed on the iPhone; built, installed and launched on the iPhone
@@ -168,3 +167,4 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater, equalizer
 2026-12-15  4.9  energy: position read only where shown (shell, Classic, M3 toolbar, mini player), Classic frost pre-blurred on iOS (real Skia coverPreBlurTransformation, fixes Immersive too), lyric sweep/glow without per-frame paragraph re-layout on iOS, seek bar 30 fps on iOS; composeApp iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing); Release on the iPhone: CPU 13.7→11.5 s/20 s and GPU 71→50% with lyrics, 5.3 s and 18% at ~39 fps without; Android unchanged
 2026-12-15  4.10  no playback in LiveContainer: visitor id refused by VISIONOS (400 FAILED_PRECONDITION, ~1 in 20 fresh ids) and kept for good; replaced once on that answer and saved (onVisitorDataRenewed); sim check with the phone's id: replaced, plays; scraper+data host tests, iOS compile, assembleDebug OK
 2026-12-15  5.1  iOS sign-in: WKWebView PlatformWebView (default persistent store, Safari user agent like Android's WebView default), cookie manager over WKHTTPCookieStore (observed snapshot), freshYouTubeJar in a hidden WKWebView; composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing); Debug built and installed on the iPhone, launch refused until the dev profile is trusted on the phone
+2026-12-15  5.1b  sign-in confirmed on the iPhone by the user: Google account with 2FA, playlists + Liked Music load, sign out/in works; Add account, channel picker, session refresh not yet exercised
