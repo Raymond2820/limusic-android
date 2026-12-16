@@ -6,6 +6,8 @@
     <string>Limusic</string>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Limusic saves the lyrics and song cards you create to your photos.</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>

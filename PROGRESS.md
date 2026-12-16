@@ -82,7 +82,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 - [x] 5.1 Sign-in (WKWebView cookies)
 - [x] 5.1b Sign-in confirmed by hand on the iPhone: Google sign-in with 2FA went through (no "browser may not be secure"), playlists and Liked Music loaded, Sign out then in again works. Not yet tried: Add account, the channel picker (several channels), the session refresh (only runs after Google rejects the saved cookie).
 - [x] 5.2 Lyrics romanization on iOS: Japanese and Chinese through the system tokenizer (CFStringTokenizer), see docs/ios-notes.md. Confirmed by hand on the iPhone (Debug build via devicectl).
-- [ ] 5.3 Share: `shareUrl`, `shareImage`, `saveImageToDevice` (open URL and clipboard already work)
+- [x] 5.3 Share: `shareUrl`, `shareImage`, `saveImageToDevice` on iOS (UIActivityViewController; Photos add-only). Not yet tried by hand on the iPhone.
 - [ ] 5.4 Downloads
 - [ ] 5.5 Hide Spotify import and the pitch row on iOS (AvPlayerAdapter ignores pitch; Spotify import's zip unpacking is `TODO()` there)
 
@@ -121,15 +121,14 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands). Per
 - composeApp iOS actuals (composeApp/src/iosMain/...), 1.10. Real: getPlatform, deviceSummary, copyToClipboard, openUrl, Bitmap encode/decode (Skia), getScreenSizeInfo, KeepScreenOn, getPackageName, getFileDir (Application Support), readPickedFile (okio path), pickedFileName, deleteFontFile.
   `TODO()`: only `backupNative` / `restoreNative` (SettingsViewModel.ios.kt); both run in runCatching, so the user sees the "failed" toast.
   Safe defaults, still to implement:
-  - Share (5.3) and files: `shareUrl` no-op; `saveImageToDevice`/`shareImage` return false; file/folder/photo pickers report "cancelled" (null); `persistPickedImage`, `importFontFile`, `fileFontFamily` return null.
+  - Files: file/folder/photo pickers report "cancelled" (null); `persistPickedImage`, `importFontFile`, `fileFontFamily` return null.
   - Video (phase 4): `MediaPlayerView*` draw an empty Box; aspect ratio null; hasPicture false; `rememberIsInPipMode` false.
   - Theme/UI: no dynamic colour (default light/dark); SystemBarAppearanceEffect, PlatformBackHandler (no swipe-back yet), KeepScreenBright, FullScreenRotationImmersive (callbacks only), HorizontalScrollBar are no-ops; `currentOrientation` UNSPECIFIED; `toReadableBitmap` returns the bitmap as is; `encodeQr` null.
-  - Device: `rememberDeviceVolumeController` null; `calculateDataFraction` null; `changeLanguageNative`, `pickAudioFilesNative` no-ops; notification and save-image permissions report granted.
+  - Device: `rememberDeviceVolumeController` null; `calculateDataFraction` null; `changeLanguageNative`, `pickAudioFilesNative` no-ops; notification permission reports granted.
   - Out of scope: cast (none), QR camera (no camera, permission denied), EQ launcher no-op, updater (`downloadAndInstallApk` null, `preferredAbi` "").
 
 ## Log (last 10)
 
-2026-12-14  4.5b  checked by hand on the iPhone: seek accuracy, songs play to their real end, AirPods buttons, interruptions (timer/Siri/calls), headphones out pauses, PoToken/WEB_REMIX on device; phase 4 done
 2026-12-14  4.7  iOS app icon: app_icon.png on black, logo 70% width, opaque 1024 px in Assets.xcassets/AppIcon (project.yml); xcodegen + device build, installed and launched on the iPhone; 4.6 lyrics confirmed by ear
 2026-12-14  4.8  scripts/build-ipa.sh: xcodegen + unsigned Release build (CODE_SIGNING_ALLOWED=NO) zipped to iosApp/build/ipa/Limusic.ipa (31 MB, arm64, unsigned); Release K/N link needed -Xmx8g (OOM at 5 GB); no Kotlin changed, so no Gradle checks
 2026-12-15  4.9  energy: position read only where shown (shell, Classic, M3 toolbar, mini player), Classic frost pre-blurred on iOS (real Skia coverPreBlurTransformation, fixes Immersive too), lyric sweep/glow without per-frame paragraph re-layout on iOS, seek bar 30 fps on iOS; composeApp iOS compile + assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing); Release on the iPhone: CPU 13.7→11.5 s/20 s and GPU 71→50% with lyrics, 5.3 s and 18% at ~39 fps without; Android unchanged
@@ -139,3 +138,4 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands). Per
 2026-12-15  housekeeping  device UDID, Team ID, LiveContainer id moved to gitignored iosApp/local.env + Local.xcconfig (Signing.xcconfig via project.yml configFiles); Notes and decisions moved to docs/ios-notes.md; phase 5 reworded (5.2 romanization, 5.3 share, 5.5 hide Spotify import + pitch); EQ/crossfade noted as a possible future phase
 2026-12-15  5.2  iOS romanization: PlatformRomanizer.ios.kt on CFStringTokenizer (Japanese: Latin reading → hiragana → KanaRomanizer with a surface-based word rule; Chinese: Hant-Hans then word-level pinyin, ü fixed); iosTest 3/3 in the simulator, lyricsService host tests, iOS compile (sim + device), assembleDebug OK
 2026-12-15  5.2b  romanization confirmed by the user on the iPhone (Debug build installed via devicectl): Japanese and Chinese lines romanized
+2026-12-15  5.3  iOS share: shareUrl (NSURL for web links, else text) and shareImage (file in tmp/shared_images) via UIActivityViewController from the top view controller; saveImageToDevice via PHAssetCreationRequest, rememberSaveImagePermission asks add-only Photos access (NSPhotoLibraryAddUsageDescription); composeApp iOS compile, assembleDebug OK, host tests 75/76 (AppearanceTest pre-existing); not yet checked on the iPhone
