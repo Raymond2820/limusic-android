@@ -22,14 +22,17 @@
     <string name="song">Brano</string>
     <plurals name="n_song">
         <item quantity="one">%d brano</item>
+        <item quantity="many">%d brani</item>
         <item quantity="other">%d brani</item>
     </plurals>
     <plurals name="downloads_finished">
         <item quantity="one">%d brano scaricato</item>
+        <item quantity="many">%d brani scaricati</item>
         <item quantity="other">%d brani scaricati</item>
     </plurals>
     <plurals name="downloads_failed">
         <item quantity="one">Impossibile scaricare %d brano</item>
+        <item quantity="many">Impossibile scaricare %d brani</item>
         <item quantity="other">Impossibile scaricare %d brani</item>
     </plurals>
     <string name="downloads_blocked">Download in pausa. YouTube ha risposto: %1$s</string>
@@ -45,4 +48,17 @@
     <string name="widget_pause">Pausa</string>
     <string name="widget_next">Successivo</string>
     <string name="widget_previous">Precedente</string>
+    <string name="downloads_paused_title">Download in pausa</string>
+    <string name="download_failed_song">Impossibile scaricare %1$s</string>
+    <plurals name="downloads_failed_more">
+        <item quantity="one">e %d altro</item>
+        <item quantity="many">e altri %d</item>
+        <item quantity="other">e altri %d</item>
+    </plurals>
+    <string name="download_error_youtube">YouTube ha risposto: %1$s</string>
+    <string name="download_error_network">La connessione è caduta</string>
+    <string name="download_error_no_stream">YouTube non ha fornito uno stream per questo brano</string>
+    <string name="download_error_http">Il server ha risposto %1$d</string>
+    <string name="download_error_storage">Spazio di archiviazione del telefono esaurito</string>
+    <string name="download_error_unknown">Errore sconosciuto</string>
 </resources>

@@ -95,7 +95,8 @@ data class YouTubeClient(
         /**
          * Apple Vision Pro: direct stream URLs, no cipher and no PoToken. Copied from desktop
          * Limusic's clients.json, where it is the first fallback behind WEB_REMIX. Anonymous: it
-         * takes no cookie.
+         * takes no cookie. Since 2026-12-11 some visitor IDs get "400 Precondition check failed"
+         * from it; [VISIONOS_1_02] answers those.
          */
         val VISIONOS =
             YouTubeClient(
@@ -108,6 +109,20 @@ data class YouTubeClient(
                 deviceMake = "Apple",
                 deviceModel = "RealityDevice14,1",
                 xClientName = 101,
+            )
+
+        /**
+         * VISIONOS as yt-dlp's `visionos` client sends it since 2026-12-11 (desktop #960, where it
+         * replaced 0.1), so update both together. Asked only when [VISIONOS] refused: on visitor IDs
+         * that 0.1 serves whole, 1.02's file URLs can be refused past their start (measured on a
+         * phone 2026-12-11), and Metrolist's InnerTubeX keeps it probe-only for the same reason.
+         */
+        val VISIONOS_1_02 =
+            VISIONOS.copy(
+                clientVersion = "1.02",
+                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                osVersion = "26.5.23O471",
+                deviceModel = "RealityDevice17,1",
             )
 
         val WEB_EMBEDDED =

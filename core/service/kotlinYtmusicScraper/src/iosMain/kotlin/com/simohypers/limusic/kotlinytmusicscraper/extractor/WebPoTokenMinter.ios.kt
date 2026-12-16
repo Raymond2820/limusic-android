@@ -164,7 +164,11 @@ internal class WebPoTokenMinter {
     ): Roll {
         bridge.pageReady.await()
 
-        val challenge = parseChallenge(post(CREATE_URL, "[\"$REQUEST_KEY\"]"))
+        // BotGuard fingerprints the real engine: tokens minted under a User-Agent that claims another
+        // platform get googlevideo 403 after the first MB or so (Metrolist #5875, upstream 6c8fb772).
+        // So the view keeps WebKit's own and the posts send the same one.
+        val userAgent = checkNotNull(evaluate(view, "navigator.userAgent")) { "no user agent" }
+        val challenge = parseChallenge(post(CREATE_URL, "[\"$REQUEST_KEY\"]", userAgent))
         evaluate(
             view,
             """try {
@@ -177,7 +181,7 @@ internal class WebPoTokenMinter {
         )
         val botguardResponse = bridge.botguard.await()
 
-        val generated = Json.parseToJsonElement(post(GENERATE_IT_URL, "[\"$REQUEST_KEY\",\"$botguardResponse\"]")).jsonArray
+        val generated = Json.parseToJsonElement(post(GENERATE_IT_URL, "[\"$REQUEST_KEY\",\"$botguardResponse\"]", userAgent)).jsonArray
         val integrityToken = youtubeBase64(generated[0].jsonPrimitive.content)
         val ttlSeconds = generated[1].jsonPrimitive.long
         val kind = if (integrityToken.size <= ACCEPTED_MAX_IT) "accepted" else "rejected"
@@ -257,7 +261,6 @@ internal class WebPoTokenMinter {
         val configuration = WKWebViewConfiguration()
         configuration.userContentController.addScriptMessageHandler(bridge, BRIDGE)
         val view = WKWebView(frame = CGRectMake(0.0, 0.0, 1.0, 1.0), configuration = configuration)
-        view.customUserAgent = USER_AGENT
         view.alpha = 0.0
         view.userInteractionEnabled = false
         @Suppress("DEPRECATION")
@@ -285,10 +288,11 @@ internal class WebPoTokenMinter {
     private suspend fun post(
         url: String,
         body: String,
+        userAgent: String,
     ): String {
         val response =
             http.post(url) {
-                header("User-Agent", USER_AGENT)
+                header("User-Agent", userAgent)
                 header("Accept", "application/json")
                 header("x-goog-api-key", GOOGLE_API_KEY)
                 header("x-user-agent", "grpc-web-javascript/0.1")
@@ -309,8 +313,6 @@ internal class WebPoTokenMinter {
         const val GENERATE_IT_URL = "https://www.youtube.com/api/jnn/v1/GenerateIT"
         const val GOOGLE_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
         const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
-        const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
 
         // Inline scripts and BotGuard's `new Function` run; nothing else may load.
         const val CSP =

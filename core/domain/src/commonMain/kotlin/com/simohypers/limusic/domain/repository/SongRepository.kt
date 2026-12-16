@@ -57,6 +57,9 @@ interface SongRepository {
     /** Every song a downloaded playlist, album or local playlist holds. */
     suspend fun keptVideoIds(): Set<String>
 
+    /** The web cover of every downloaded playlist, album and local playlist. */
+    suspend fun keptCollectionCovers(): List<String>
+
     fun downloadCount(videoIds: List<String>): Flow<DownloadCount>
 
     fun downloadedVideoIds(): Flow<Set<String>>

@@ -7,16 +7,19 @@ import coil3.disk.DiskCache
 import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
 import coil3.network.CacheNetworkResponse
+import coil3.network.HttpException
 import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
+import com.simohypers.limusic.common.Connectivity
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -26,6 +29,7 @@ import kotlinx.coroutines.IO
 import kotlin.time.Clock
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import kotlinx.io.IOException
 
 /**
  * HTTP(S) images use cache for 24 hours. After that the cached copy still shows at once and a
@@ -35,6 +39,9 @@ import kotlin.uuid.Uuid
  * Coil writes network responses to disk before decoding them, including some HTTP failures.
  * Stage each response under a temporary key in the SAME disk cache and promote it only after
  * decoding succeeds. This keeps a 404 or an undecodable 200 from replacing the offline fallback.
+ *
+ * A cover on screen that fails for want of a network waits for the next working connection and
+ * loads then, instead of staying on the placeholder until its screen is left.
  */
 class NetworkFirstInterceptor(
     private val ttlMillis: Long = 24L * 60 * 60 * 1000,
@@ -65,6 +72,21 @@ class NetworkFirstInterceptor(
         }
 
         val diskKey = request.diskCacheKey ?: url
+        while (true) {
+            val generation = Connectivity.state.value.generation
+            val result = loadLocked(chain, request, diskKey)
+            // Only requests with a target (a view) wait. The notification, widget, downloads and the
+            // background refresh have none and get the error at once. Waiting is outside the lock.
+            if (request.target == null || !result.isNetworkFailure()) return result
+            Connectivity.state.first { it.validated && it.generation != generation }
+        }
+    }
+
+    private suspend fun loadLocked(
+        chain: Interceptor.Chain,
+        request: ImageRequest,
+        diskKey: String,
+    ): ImageResult {
         // Serialize only requests for the same disk entry so promotion and RAM updates agree.
         // Remove the lock after its last user; browsing new URLs must not grow a permanent map.
         val requestLock = registryMutex.withLock {
@@ -146,7 +168,15 @@ class NetworkFirstInterceptor(
 
             // Force the stale cache on failure without changing its age. Retry cache-only if it
             // was initially missing, in case another producer filled it during the network attempt.
-            val fallbackResult = if (cachedResult is SuccessResult) cachedResult else chain.withRequest(cacheRequest).proceed()
+            var fallbackResult = if (cachedResult is SuccessResult) cachedResult else chain.withRequest(cacheRequest).proceed()
+            // A video without maxresdefault has its cover saved as hqdefault (downloads, the players'
+            // own fallback). Offline that copy stands in; its own keys, so RAM keeps the two apart.
+            val url = request.data.toString()
+            val hq = url.replace("maxresdefault", "hqdefault")
+            if (fallbackResult !is SuccessResult && hq != url) {
+                val hqRequest = cacheRequest.newBuilder().data(hq).diskCacheKey(hq).memoryCacheKey(null as String?).build()
+                fallbackResult = chain.withRequest(hqRequest).proceed()
+            }
             return if (fallbackResult is SuccessResult) {
                 fallbackResult.copy(request = request)
             } else {
@@ -199,6 +229,12 @@ class NetworkFirstInterceptor(
             .apply { extras[REFRESH_KEY] = true }
             .build()
         loader.enqueue(refreshRequest)
+    }
+
+    // Offline, Coil answers from the cache alone and a miss there is its 504.
+    private fun ImageResult.isNetworkFailure(): Boolean {
+        val error = (this as? ErrorResult)?.throwable
+        return error is IOException || (error is HttpException && error.response.code == 504)
     }
 
     private fun isFresh(cachedAtMillis: Long?): Boolean {

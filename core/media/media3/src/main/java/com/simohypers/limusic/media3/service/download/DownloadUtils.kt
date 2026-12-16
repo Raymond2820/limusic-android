@@ -667,12 +667,15 @@ internal class DownloadUtils(
 
     /**
      * Once a run, when the network the downloads may use is there: covers and lyrics of songs
-     * downloaded before they were saved, or covers the image cache has since evicted.
+     * downloaded before they were saved, or covers the image cache has since evicted. Downloaded
+     * albums' and playlists' own covers too; their pages drew them online, but the cache may not
+     * have kept them.
      */
     private fun saveMissing() {
         if (missingChecked || downloadManager.notMetRequirements != 0) return
         missingChecked = true
         coroutineScope.launch {
+            songRepository.keptCollectionCovers().forEach { saveCover(it) }
             val songs = songRepository.getDownloadedSongs().first().orEmpty()
             songs.forEach { saveCover(it.thumbnails) }
             songs.forEach { saveLyrics(it, backfill = true) }

@@ -86,4 +86,8 @@
     <string name="clear">Radera</string>
     <string name="content_country">Innehållets land</string>
     <string name="change">Ändra</string>
+    <string name="followed">Följer</string>
+    <string name="recently_added">Senast tillagda</string>
+    <string name="restore_failed">Återställning misslyckades</string>
+    <string name="restore_success">Återställning lyckades</string>
 </resources>

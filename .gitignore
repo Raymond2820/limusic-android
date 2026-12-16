@@ -33,4 +33,7 @@ sentry.properties
 # iOS (XcodeGen output)
 /iosApp/iosApp.xcodeproj/
 /iosApp/build/
+# Personal signing team and device ids (Signing.xcconfig includes Local.xcconfig)
+/iosApp/Local.xcconfig
+/iosApp/local.env
 xcuserdata/

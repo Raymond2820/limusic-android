@@ -46,7 +46,7 @@ import com.simohypers.limusic.domain.data.entities.YourYouTubePlaylistList
         AutoEqEntryEntity::class, AutoEqIndexMetaEntity::class, AutoEqCurveEntity::class,
         ArtistMotionEntity::class, ImportMatchEntity::class,
     ],
-    version = 33,
+    version = 34,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(
@@ -114,6 +114,8 @@ import com.simohypers.limusic.domain.data.entities.YourYouTubePlaylistList
         AutoMigration(31, 32, spec = AutoMigration31_32::class),
         // 33 adds import_matches (the Spotify import's match cache). One new table and nothing else.
         AutoMigration(32, 33),
+        // 34 folds synced plays stored once per device link into one row: LISTENS_RECEIVED_ONCE,
+        // a hand-written migration in getDatabaseBuilder. No schema change.
     ],
 )
 @TypeConverters(Converters::class)
@@ -148,3 +150,11 @@ expect object MusicDatabaseConstructor : RoomDatabaseConstructor<MusicDatabase> 
 expect fun getDatabaseBuilder(converters: Converters): RoomDatabase.Builder<MusicDatabase>
 
 expect fun getDatabasePath(): String
+
+/** Migration 33 to 34: one received play per videoId and playedAt, the longest kept, whatever
+ * device id brought it. Desktop runs the same fold on open (`listen_received_once`). */
+internal const val LISTENS_RECEIVED_ONCE =
+    "DELETE FROM listens WHERE origin != '' AND id NOT IN (" +
+        "SELECT id FROM (SELECT id, row_number() OVER (" +
+        "PARTITION BY videoId, playedAt ORDER BY secs DESC, id DESC) AS n " +
+        "FROM listens WHERE origin != '') WHERE n = 1)"

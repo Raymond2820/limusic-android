@@ -105,6 +105,8 @@ internal class LocalDataSource(
 
     suspend fun keptVideoIds() = databaseDao.keptVideoIds()
 
+    suspend fun keptCollectionCovers() = databaseDao.keptCollectionCovers()
+
     fun downloadCount(videoIds: List<String>) = databaseDao.downloadCount(videoIds)
 
     fun downloadedVideoIds() = databaseDao.downloadedVideoIds()

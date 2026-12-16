@@ -5,6 +5,7 @@ import android.content.Context
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.CompletableDeferred
@@ -63,6 +64,11 @@ internal class WebPoTokenMinter(
     private var lastDropMs = 0L
 
     @Volatile private var dropped = false
+
+    // BotGuard fingerprints the real engine: tokens minted under a User-Agent that claims another
+    // platform get googlevideo 403 after the first MB or so (Metrolist #5875). So the view and its
+    // posts keep the WebView's own.
+    private val userAgent by lazy { WebSettings.getDefaultUserAgent(context) }
 
     /**
      * The session token for the `/player` body and [videoId]'s token for `&pot=`, or null when
@@ -263,7 +269,6 @@ internal class WebPoTokenMinter(
     private fun newWebView(bridge: Bridge): WebView =
         WebView(context).apply {
             settings.javaScriptEnabled = true
-            settings.userAgentString = USER_AGENT
             // BotGuard's program arrives through Kotlin; the page itself never needs the network.
             settings.blockNetworkLoads = true
             settings.safeBrowsingEnabled = false
@@ -303,7 +308,7 @@ internal class WebPoTokenMinter(
                 Request
                     .Builder()
                     .url(url)
-                    .header("User-Agent", USER_AGENT)
+                    .header("User-Agent", userAgent)
                     .header("Accept", "application/json")
                     .header("x-goog-api-key", GOOGLE_API_KEY)
                     .header("x-user-agent", "grpc-web-javascript/0.1")
@@ -332,8 +337,6 @@ internal class WebPoTokenMinter(
         // BotGuard's public key and request key, read off YouTube's own BotGuard requests (NewPipe).
         const val GOOGLE_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
         const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
-        const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
 
         /** Create's challenge, descrambled when it comes scrambled, as the object runBotGuard takes. */
         fun parseChallenge(raw: String): String {

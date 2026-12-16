@@ -159,8 +159,8 @@ object SUPPORTED_LOCATION {
  * are two. A stored language that is not listed here falls back to English (MainActivity).
  */
 object SUPPORTED_LANGUAGE {
-    val items: Array<CharSequence> = arrayOf("English", "Español", "Italiano", "Português", "Tiếng Việt")
-    val codes: Array<String> = arrayOf("en-US", "es-ES", "it-IT", "pt-PT", "vi-VN")
+    val items: Array<CharSequence> = arrayOf("English", "Español", "Français", "Italiano", "Português", "Tiếng Việt")
+    val codes: Array<String> = arrayOf("en-US", "es-ES", "fr-FR", "it-IT", "pt-PT", "vi-VN")
 
     fun getLanguageFromCode(code: String?): String {
         val index = codes.indexOf(code)

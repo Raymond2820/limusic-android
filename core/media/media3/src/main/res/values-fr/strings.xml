@@ -1,3 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="view_count">%1$s vues</string>
+    <string name="liked">Aimés</string>
+    <string name="like">J\'aime</string>
+    <string name="download">Télécharger</string>
+    <string name="downloaded">Téléchargé</string>
+    <string name="search">Rechercher</string>
+    <string name="songs">Titres</string>
+    <string name="playlists">Playlists</string>
+    <string name="library">Bibliothèque</string>
+    <string name="home">Accueil</string>
+    <string name="song">Morceau</string>
+    <string name="radio">Radio</string>
+    <string name="shuffle">Lecture aléatoire</string>
+    <string name="dynamic_shuffle">Lecture aléatoire dynamique</string>
+    <string name="link_playing_on">Lecture sur %1$s</string>
+    <string name="repeat_one">Répéter le titre</string>
+    <string name="repeat_all">Tout répéter</string>
+    <string name="repeat_off">Répétition désactivée</string>
+    <string name="available_online">Disponible en ligne</string>
+    <string name="favorites">Favoris</string>
+    <string name="track">piste(s)</string>
+    <plurals name="n_song">
+        <item quantity="one">%d morceau</item>
+        <item quantity="many">%d morceaux</item>
+        <item quantity="other">%d morceaux</item>
+    </plurals>
+    <plurals name="downloads_finished">
+        <item quantity="one">%d morceau téléchargé</item>
+        <item quantity="many">%d morceaux téléchargés</item>
+        <item quantity="other">%d morceaux téléchargés</item>
+    </plurals>
+    <plurals name="downloads_failed">
+        <item quantity="one">%d n\'a pas pu être téléchargé</item>
+        <item quantity="many">%d n\'ont pas pu être téléchargés</item>
+        <item quantity="other">%d n\'ont pas pu être téléchargés</item>
+    </plurals>
+    <string name="downloads_paused_title">Téléchargements en pause</string>
+    <string name="download_failed_song">Impossible de télécharger %1$s</string>
+    <plurals name="downloads_failed_more">
+        <item quantity="one">et %d de plus</item>
+        <item quantity="many">et %d de plus</item>
+        <item quantity="other">et %d de plus</item>
+    </plurals>
+    <string name="download_error_youtube">YouTube a indiqué : %1$s</string>
+    <string name="download_error_network">La connexion a été interrompue</string>
+    <string name="download_error_no_stream">YouTube n\'a fourni aucun flux pour ce titre</string>
+    <string name="download_error_http">Le serveur a répondu %1$d</string>
+    <string name="download_error_storage">Le téléphone n\'a plus d\'espace de stockage</string>
+    <string name="download_error_unknown">Erreur inconnue</string>
+    <string name="downloads_progress">Téléchargement de %1$d sur %2$d</string>
+    <string name="downloads_waiting_wifi">En attente du Wi-Fi</string>
+    <string name="downloads_waiting_network">En attente d\'une connexion</string>
+    <string name="widget_name">En cours de lecture</string>
+    <string name="widget_description">Lecture, pause et passage depuis l\'écran d\'accueil</string>
+    <string name="widget_nothing_playing">Aucune lecture en cours</string>
+    <string name="widget_pick_something">Appuyez pour trouver quelque chose à lire</string>
+    <string name="widget_play">Lire</string>
+    <string name="widget_pause">Mettre en pause</string>
+    <string name="widget_next">Suivant</string>
+    <string name="widget_previous">Précédent</string>
 </resources>

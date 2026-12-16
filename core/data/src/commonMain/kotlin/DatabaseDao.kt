@@ -481,6 +481,13 @@ interface DatabaseDao {
     suspend fun keptVideoIds(): List<String>
 
     @Query(
+        "SELECT thumbnails FROM album WHERE downloadState = 3 AND thumbnails LIKE 'http%' " +
+            "UNION SELECT thumbnails FROM playlist WHERE downloadState = 3 AND thumbnails LIKE 'http%' " +
+            "UNION SELECT thumbnail FROM local_playlist WHERE downloadState = 3 AND thumbnail LIKE 'http%'",
+    )
+    suspend fun keptCollectionCovers(): List<String>
+
+    @Query(
         "SELECT COUNT(CASE WHEN downloadState = 3 THEN 1 END) AS downloaded, " +
             "COUNT(CASE WHEN downloadState IN (1, 2) THEN 1 END) AS active FROM song WHERE videoId IN (:videoIds)",
     )
@@ -1132,13 +1139,32 @@ interface DatabaseDao {
         origin: String,
     )
 
-    /** Plays from a linked device, in one transaction: a page is up to a few hundred. */
+    @Query(
+        "UPDATE listens SET secs = max(secs, :secs) WHERE origin != '' AND videoId = :videoId AND playedAt = :playedAt",
+    )
+    suspend fun updateReceivedListen(
+        videoId: String,
+        playedAt: Long,
+        secs: Long,
+    ): Int
+
+    /**
+     * Plays from a linked device, in one transaction: a page is up to a few hundred. Linking again
+     * gives the device a new id and it resends its whole history, so a play already received under
+     * any id keeps its one row and its longest time. Own plays stay apart: the same song can start
+     * in the same second on two devices.
+     */
     @Transaction
     suspend fun saveListens(
         origin: String,
         plays: List<ListenEntity>,
     ) {
-        plays.forEach { saveListen(it.videoId, it.playedAt, it.secs, origin) }
+        if (origin.isEmpty()) return // '' is this phone's own plays.
+        plays.forEach {
+            if (updateReceivedListen(it.videoId, it.playedAt, it.secs) == 0) {
+                saveListen(it.videoId, it.playedAt, it.secs, origin)
+            }
+        }
     }
 
     /** This phone's own plays from [since] on, oldest first, with what their song rows know. */

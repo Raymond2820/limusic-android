@@ -23,8 +23,8 @@ data class ListenEntity(
     val playedAt: Long,
     /** Seconds actually heard. Grows while the song plays on. */
     val secs: Long,
-    /** The linked device the play came from; empty for this phone. Part of the key, so device
-     * sync can merge plays without a later migration rebuilding the index. */
+    /** The linked device id that first sent the play; empty for this phone. A received play is one
+     * row per videoId and playedAt whatever id resends it (`DatabaseDao.saveListens`). */
     @ColumnInfo(defaultValue = "''") val origin: String = "",
 )
 

@@ -114,6 +114,8 @@ internal class SongRepositoryImpl(
 
     override suspend fun keptVideoIds(): Set<String> = withContext(Dispatchers.IO) { localDataSource.keptVideoIds().toSet() }
 
+    override suspend fun keptCollectionCovers(): List<String> = withContext(Dispatchers.IO) { localDataSource.keptCollectionCovers() }
+
     override fun downloadCount(videoIds: List<String>): Flow<DownloadCount> = localDataSource.downloadCount(videoIds)
 
     override fun downloadedVideoIds(): Flow<Set<String>> = localDataSource.downloadedVideoIds().map { it.toSet() }.flowOn(Dispatchers.IO)
