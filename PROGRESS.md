@@ -81,7 +81,7 @@ Done when: the module compiles for iosSimulatorArm64 AND the Android build still
 ### Phase 5: the rest (reorder as you like)
 - [x] 5.1 Sign-in (WKWebView cookies)
 - [x] 5.1b Sign-in confirmed by hand on the iPhone: Google sign-in with 2FA went through (no "browser may not be secure"), playlists and Liked Music loaded, Sign out then in again works. Not yet tried: Add account, the channel picker (several channels), the session refresh (only runs after Google rejects the saved cookie).
-- [ ] 5.2 Lyrics romanization: Japanese/Chinese lines are left as is on iOS (`PlatformRomanizer.ios.kt` returns null, see Known issues). Lyrics themselves already work, synced (4.6).
+- [x] 5.2 Lyrics romanization on iOS: Japanese and Chinese through the system tokenizer (CFStringTokenizer), see docs/ios-notes.md. Not yet looked at on the iPhone.
 - [ ] 5.3 Share: `shareUrl`, `shareImage`, `saveImageToDevice` (open URL and clipboard already work)
 - [ ] 5.4 Downloads
 - [ ] 5.5 Hide Spotify import and the pitch row on iOS (AvPlayerAdapter ignores pitch; Spotify import's zip unpacking is `TODO()` there)
@@ -110,7 +110,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands). Per
 
 - PoTokens on iOS (iosMain `WebPoTokenMinter.ios.kt`, a copy of the Android minter with WKWebView + Ktor plumbing; keep the two in step). In the simulator every bootstrap's integrity token is 65-66 bytes, just over the 64-byte accepted class, so all 8 re-rolls run (~4 s on a new session) and a rejected-class token is used. 3.3: googlevideo accepted it on the first song (WEB_REMIX · PoToken, itag 140) but answered 403 on the next one; the minter re-rolled and VISIONOS played it, so the fallback chain works. Expect WEB_REMIX to come and go in the simulator. Works on the real iPhone (4.5b). The view is added invisibly to the key window so WebKit doesn't throttle setInterval; a CSP meta tag stands in for Android's blockNetworkLoads.
 
-- Japanese/Chinese romanization on iOS returns null (no-op; core/service/lyricsService/src/iosMain/.../PlatformRomanizer.ios.kt). Not a TODO() crash, lines are left as is.
+- Romanization on iOS uses Apple's readings, which differ from Android's kuromoji/pinyin4j in places (明日 "asu" vs "ashita"; pinyin per word, not per syllable). Japanese word breaks are approximated (no parts of speech): e.g. 汗ばんで reads "ase bande", Android "asebande".
 
 - `:data` iOS stubs (core/data/src/iosMain/...): idle DownloadHandler/CacheRepository (see Notes); proxy auth is a no-op; `getCookies` returns empty (it only feeds the yt-dlp Netscape cookie file, unused on iOS; keeps cookies out of a second file); `unzipEntries` (Spotify export zip) is `TODO()` (unreachable once 5.5 hides Spotify import; okio `openZip` may do if it comes back).
 - SpotifyImport catches `okio.IOException`; on iOS Ktor's network errors are `kotlinx.io.IOException`, so those may be misclassified there. StreamRepositoryImpl now uses `kotlinx.io.IOException` (same class as java.io on Android).
@@ -129,7 +129,6 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands). Per
 
 ## Log (last 10)
 
-2026-12-14  4.5a  DEVELOPMENT_TEAM in project.yml; Debug build signed (Personal Team) and installed on the iPhone via devicectl; launch refused until the profile is trusted on the phone (4.5b)
 2026-12-14  4.6  lyrics lag on iOS: AppVisible was never set on iOS, so the handler's position tick ran at 1 s; trackAppVisibility() (UIApplication notifications) gives 50 ms in foreground, 1 s in background; 4.5b: background, locked auto-advance and lock screen controls confirmed on the iPhone; built, installed and launched on the iPhone
 2026-12-14  4.5b  checked by hand on the iPhone: seek accuracy, songs play to their real end, AirPods buttons, interruptions (timer/Siri/calls), headphones out pauses, PoToken/WEB_REMIX on device; phase 4 done
 2026-12-14  4.7  iOS app icon: app_icon.png on black, logo 70% width, opaque 1024 px in Assets.xcassets/AppIcon (project.yml); xcodegen + device build, installed and launched on the iPhone; 4.6 lyrics confirmed by ear
@@ -139,3 +138,4 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands). Per
 2026-12-15  5.1  iOS sign-in: WKWebView PlatformWebView (default persistent store, Safari user agent like Android's WebView default), cookie manager over WKHTTPCookieStore (observed snapshot), freshYouTubeJar in a hidden WKWebView; composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing); Debug built and installed on the iPhone, launch refused until the dev profile is trusted on the phone
 2026-12-15  5.1b  sign-in confirmed on the iPhone by the user: Google account with 2FA, playlists + Liked Music load, sign out/in works; Add account, channel picker, session refresh not yet exercised
 2026-12-15  housekeeping  device UDID, Team ID, LiveContainer id moved to gitignored iosApp/local.env + Local.xcconfig (Signing.xcconfig via project.yml configFiles); Notes and decisions moved to docs/ios-notes.md; phase 5 reworded (5.2 romanization, 5.3 share, 5.5 hide Spotify import + pitch); EQ/crossfade noted as a possible future phase
+2026-12-15  5.2  iOS romanization: PlatformRomanizer.ios.kt on CFStringTokenizer (Japanese: Latin reading → hiragana → KanaRomanizer with a surface-based word rule; Chinese: Hant-Hans then word-level pinyin, ü fixed); iosTest 3/3 in the simulator, lyricsService host tests, iOS compile (sim + device), assembleDebug OK
