@@ -6,11 +6,13 @@ import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import com.simohypers.limusic.common.Connectivity
+import com.simohypers.limusic.common.DownloadTwins
 import com.simohypers.limusic.common.NetworkCost
 import com.simohypers.limusic.data.mediaservice.urlDuration
 import com.simohypers.limusic.domain.data.entities.DownloadState
 import com.simohypers.limusic.domain.data.model.lyrics.LyricsSource
 import com.simohypers.limusic.domain.data.entities.SongEntity
+import com.simohypers.limusic.domain.data.entities.isTwinOf
 import com.simohypers.limusic.domain.data.model.download.DownloadQueue
 import com.simohypers.limusic.domain.data.player.PlaybackRefusals
 import com.simohypers.limusic.domain.extension.now
@@ -87,8 +89,10 @@ import kotlin.time.TimeSource
  * as long as iOS allows and, when that time is up, holds the queue ([setSuspended]: what is in
  * flight stops and keeps its partial file, as on a pause); it posts the finish notification from [batchEnded].
  *
- * Not yet (5.4c3): twins, and the backfill of covers and lyrics for songs downloaded before they
- * were saved (Android's saveMissing).
+ * Twins as on Android ([IosDownloadTwins]): a song whose recording is already downloaded under
+ * another release plays that copy instead of downloading again, and at launch [mergeTwins] keeps one
+ * copy of a recording downloaded twice. Once a run, when the network allows downloads, [saveMissing]
+ * fetches the covers and lyrics that downloaded songs and kept collections lack.
  *
  * All state below is touched on the main thread only; the network and file work runs on IO.
  */
@@ -144,6 +148,9 @@ internal class IosDownloadHandler(
     // Leftovers from an earlier run wait for resumeLeftovers (the app in front) or a new download.
     private var held = true
 
+    // saveMissing ran this run.
+    private var missingChecked = false
+
     private val pending = HashMap<String, Int>()
     private var flushJob: Job? = null
     private var ticker: Job? = null
@@ -159,6 +166,7 @@ internal class IosDownloadHandler(
             val done = DownloadFiles.finished()
             val left = dataStoreManager.getString(QUEUE).first().orEmpty().split(',').filter { it.isNotEmpty() && it !in done }
             songRepository.reconcileDownloads(active = left, completed = done.toList())
+            IosDownloadTwins.load()
             withContext(Dispatchers.Main) {
                 finished = done
                 queued += left
@@ -196,11 +204,16 @@ internal class IosDownloadHandler(
                 waitingForWifi = needWifi
                 if (offline || waitingForWifi) stopAll() else pump()
                 updateQueue()
+                saveMissing()
             }
         }
         mainScope.launch {
             ready.join()
             Connectivity.reconnects().collect { retryNetworkFailures() }
+        }
+        mainScope.launch {
+            ready.join()
+            mergeTwins()
         }
     }
 
@@ -208,12 +221,20 @@ internal class IosDownloadHandler(
         if (songs.isEmpty()) return emptyList()
         songRepository.insertSongs(songs)
         ready.join()
+        val saved = songRepository.getDownloadedSongs().first().orEmpty()
         return withContext(Dispatchers.Main) {
-            val (refused, wanted) =
+            val (refused, asked) =
                 songs
                     .distinctBy { it.videoId }
                     .filter { songState(it.videoId) == DownloadState.STATE_NOT_DOWNLOADED }
                     .partition { PlaybackRefusals.reasonFor(it.videoId) != null || it.videoId in PlaybackRefusals.refusedDownloads.value }
+            val twins = twinsOf(asked, saved)
+            if (twins.isNotEmpty()) {
+                Logger.i(TAG, "${twins.size} song(s) already saved as another release")
+                twins.keys.forEach(::write)
+                ioScope.launch { asked.filter { it.videoId in twins }.forEach { saveExtras(it.videoId) } }
+            }
+            val wanted = asked.filterNot { it.videoId in twins }
             wanted.forEach {
                 queued += it.videoId
                 inFlightStates[it.videoId] = DownloadState.STATE_PREPARING
@@ -229,12 +250,74 @@ internal class IosDownloadHandler(
     }
 
     override fun removeDownload(videoId: String) {
-        mainScope.launch { remove(listOf(videoId)) }
+        mainScope.launch {
+            ready.join()
+            // A twin has no file of its own: it just stops playing its copy's.
+            if (videoId in DownloadTwins.map.value) untwin(listOf(videoId)) else remove(listOf(videoId))
+        }
     }
 
     override suspend fun releaseDownloads(videoIds: List<String>) {
         val kept = songRepository.keptVideoIds()
-        withContext(Dispatchers.Main) { remove(videoIds.filterNot { it in kept }) }
+        ready.join()
+        withContext(Dispatchers.Main) {
+            // A copy stays while a twin it plays for is kept.
+            val serving = DownloadTwins.map.value.filterKeys { it in kept }.values.toSet()
+            val (twins, copies) = videoIds.filterNot { it in kept || it in serving }.partition { it in DownloadTwins.map.value }
+            untwin(twins)
+            remove(copies)
+        }
+    }
+
+    /**
+     * Makes each of [songs] whose recording is already downloaded under another release ([saved],
+     * the songs marked downloaded) a twin of that download; returns them, twin to copy. Only a
+     * finished copy counts. shortcut: twins queued together both download; the next launch's
+     * [mergeTwins] keeps one.
+     */
+    private fun twinsOf(
+        songs: List<SongEntity>,
+        saved: List<SongEntity>,
+    ): Map<String, String> {
+        if (songs.isEmpty()) return emptyMap()
+        val copies = saved.filter { it.videoId in finished }.groupBy { it.title.trim().lowercase() }
+        return songs
+            .mapNotNull { song -> copies[song.title.trim().lowercase()]?.firstOrNull(song::isTwinOf)?.let { song.videoId to it.videoId } }
+            .toMap()
+            .also(IosDownloadTwins::twin)
+    }
+
+    /**
+     * At launch (Android's mergeTwins): drops twins whose copy went while the app was closed, and
+     * keeps one copy of each recording downloaded more than once, the oldest. The others become its
+     * twins and their files go.
+     */
+    private suspend fun mergeTwins() {
+        val saved = songRepository.getDownloadedSongs().first().orEmpty()
+        val stale = DownloadTwins.map.value.filterValues { it !in finished }.keys
+        IosDownloadTwins.untwin(stale)
+        // Stale ones become not downloaded; the rest are marked downloaded again, whatever reset them.
+        (stale + DownloadTwins.map.value.keys).forEach(::write)
+        val kept = HashMap<String, MutableList<SongEntity>>()
+        val merged = HashMap<String, String>()
+        saved
+            .filter { it.videoId in finished }
+            .sortedBy { it.downloadedAt }
+            .forEach { song ->
+                val same = kept.getOrPut(song.title.trim().lowercase()) { mutableListOf() }
+                val copy = same.firstOrNull(song::isTwinOf)
+                if (copy != null) merged[song.videoId] = copy.videoId else same += song
+            }
+        if (merged.isEmpty()) return
+        Logger.i(TAG, "${merged.size} song(s) downloaded twice as another release: keeping one copy")
+        // Twins first (with those that played a merged copy moved to its keeper), so the removal keeps them downloaded.
+        IosDownloadTwins.twin(merged + DownloadTwins.map.value.filterValues { it in merged }.mapValues { merged.getValue(it.value) })
+        remove(merged.keys.toList())
+    }
+
+    private fun untwin(ids: Collection<String>) {
+        IosDownloadTwins.untwin(ids)
+        ids.forEach(::write)
     }
 
     override fun removeAllDownloads() {
@@ -243,6 +326,7 @@ internal class IosDownloadHandler(
             val all = queued + finished + failedOnNetwork
             running.values.toList().forEach { it.cancelAndJoin() }
             withContext(Dispatchers.IO) { DownloadFiles.deleteAll() }
+            untwin(DownloadTwins.map.value.keys.toList())
             forget(all)
         }
     }
@@ -297,6 +381,9 @@ internal class IosDownloadHandler(
             progress.remove(it)
             write(it)
         }
+        // The twins these copies played for are downloads no more; a copy merged into its twin
+        // (mergeTwins) was moved to the keeper first, so its twins stay.
+        untwin(DownloadTwins.map.value.filterValues { it in ids }.keys)
         queueChanged()
     }
 
@@ -539,21 +626,56 @@ internal class IosDownloadHandler(
     }
 
     /**
-     * The song's lyrics into the table the player reads first (Android's saveLyrics): only for a song
-     * with no row yet, hit or miss, one at a time and [LOOKUP_GAP_MS] apart.
+     * Once a run, when the network the downloads may use is there (Android's saveMissing): covers and
+     * lyrics of songs downloaded before they were saved, or covers iOS has since purged from Caches.
+     * Downloaded albums' and playlists' own covers too.
      */
-    private suspend fun saveLyrics(song: SongEntity) =
-        lyricsLock.withLock {
-            if (PlaybackRefusals.blocked.value != null || lyricsCanvasRepository.getSavedLyrics(song.videoId).first() != null) return@withLock
-            val artist = song.artistName?.firstOrNull { !it.contains("Various Artists") }.orEmpty()
-            val order = LyricsSource.order(dataStoreManager.lyricsProviders.first())
-            runCatching { lyricsCanvasRepository.getLyrics(song.videoId, song.title, artist, song.albumName, song.durationSeconds, order) }
-                .onFailure { if (it is CancellationException) throw it }
-            delay(LOOKUP_GAP_MS)
+    private fun saveMissing() {
+        if (missingChecked || offline || waitingForWifi || PlaybackRefusals.blocked.value != null) return
+        missingChecked = true
+        ioScope.launch {
+            songRepository.keptCollectionCovers().forEach { runCatching { saveCover(it) }.onFailure { e -> if (e is CancellationException) throw e } }
+            val songs = songRepository.getDownloadedSongs().first().orEmpty()
+            Logger.i(TAG, "Checking covers and lyrics of ${songs.size} downloaded song(s)")
+            songs.forEach { runCatching { saveCover(it.thumbnails) }.onFailure { e -> if (e is CancellationException) throw e } }
+            songs.forEach { saveLyrics(it, backfill = true) }
         }
+    }
+
+    /**
+     * The song's lyrics into the table the player reads first (Android's saveLyrics): only for a song
+     * with no row yet, hit or miss, one at a time and [LOOKUP_GAP_MS] apart. The [backfill] of a whole
+     * library leaves YouTube Music out, the one source on the user's own IP.
+     */
+    private suspend fun saveLyrics(
+        song: SongEntity,
+        backfill: Boolean = false,
+    ) = lyricsLock.withLock {
+        if (PlaybackRefusals.blocked.value != null || lyricsCanvasRepository.getSavedLyrics(song.videoId).first() != null) return@withLock
+        val artist = song.artistName?.firstOrNull { !it.contains("Various Artists") }.orEmpty()
+        val order = LyricsSource.order(dataStoreManager.lyricsProviders.first())
+        val noYouTube = backfill && order.any { it.first == LyricsSource.YOUTUBE && it.second }
+        val found =
+            runCatching {
+                lyricsCanvasRepository.getLyrics(
+                    song.videoId, song.title, artist, song.albumName, song.durationSeconds,
+                    if (noYouTube) order.filterNot { it.first == LyricsSource.YOUTUBE } else order,
+                )
+            }.onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        // A miss without YouTube isn't the user's miss: stamped 0, the player asks the whole list on
+        // play, and the backfill still finds a row and passes the song over.
+        if (noYouTube && found == null) {
+            lyricsCanvasRepository.getSavedLyrics(song.videoId).first()?.takeIf { it.error }?.let {
+                lyricsCanvasRepository.insertLyrics(it.copy(fetchedAt = 0))
+            }
+        }
+        delay(LOOKUP_GAP_MS)
+    }
 
     private fun songState(id: String): Int =
         when (id) {
+            in DownloadTwins.map.value -> DownloadState.STATE_DOWNLOADED
             in finished -> DownloadState.STATE_DOWNLOADED
             in queued -> inFlightStates[id] ?: DownloadState.STATE_PREPARING
             else -> DownloadState.STATE_NOT_DOWNLOADED

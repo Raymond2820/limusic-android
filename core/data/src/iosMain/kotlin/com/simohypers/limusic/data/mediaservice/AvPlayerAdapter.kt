@@ -2,6 +2,7 @@ package com.simohypers.limusic.data.mediaservice
 
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
 import com.simohypers.limusic.data.download.DownloadFiles
+import com.simohypers.limusic.data.download.IosDownloadTwins
 import com.simohypers.limusic.domain.data.player.GenericMediaItem
 import com.simohypers.limusic.domain.data.player.GenericPlaybackParameters
 import com.simohypers.limusic.domain.data.player.PlayerConstants
@@ -94,7 +95,8 @@ fun streamRepositoryResolver(
         item.uri?.takeIf { it.startsWith("file:") }?.let { return@StreamUrlResolver it }
         val videoId = item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
         if (!retry) {
-            DownloadFiles.finishedFile(videoId)?.let { return@StreamUrlResolver NSURL.fileURLWithPath(it.toString()).absoluteString }
+            // A twin plays its copy's file.
+            DownloadFiles.finishedFile(IosDownloadTwins.saved(videoId))?.let { return@StreamUrlResolver NSURL.fileURLWithPath(it.toString()).absoluteString }
         }
         if (retry) {
             streamRepository.invalidateFormat(videoId)

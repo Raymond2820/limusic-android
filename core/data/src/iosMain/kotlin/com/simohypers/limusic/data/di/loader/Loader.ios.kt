@@ -2,7 +2,9 @@ package com.simohypers.limusic.data.di.loader
 
 import com.simohypers.limusic.common.Config
 import com.simohypers.limusic.common.Config.SERVICE_SCOPE
+import com.simohypers.limusic.common.DownloadTwins
 import com.simohypers.limusic.data.download.DownloadFiles
+import com.simohypers.limusic.data.download.IosDownloadTwins
 import com.simohypers.limusic.data.download.IosDownloadHandler
 import com.simohypers.limusic.data.mediaservice.AvPlayerAdapter
 import com.simohypers.limusic.data.mediaservice.NowPlayingCenter
@@ -52,5 +54,14 @@ private class IosCacheRepository : CacheRepository {
     override fun clearCache(cacheName: String) {}
 
     override suspend fun getAllCacheKeys(cacheName: String): List<String> =
-        if (cacheName == Config.DOWNLOAD_CACHE) withContext(Dispatchers.IO) { DownloadFiles.finished().toList() } else emptyList()
+        if (cacheName == Config.DOWNLOAD_CACHE) {
+            withContext(Dispatchers.IO) {
+                val keys = DownloadFiles.finished()
+                IosDownloadTwins.load()
+                // A twin counts while the copy it plays is there.
+                (keys + DownloadTwins.map.value.filterValues { it in keys }.keys).toList()
+            }
+        } else {
+            emptyList()
+        }
 }
