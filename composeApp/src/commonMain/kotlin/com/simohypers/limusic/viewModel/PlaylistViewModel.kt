@@ -3,6 +3,7 @@
 package com.simohypers.limusic.viewModel
 
 import com.simohypers.limusic.data.spotify.SpotifyImport
+import com.simohypers.limusic.utils.downloadingToast
 import org.koin.core.component.get
 import androidx.lifecycle.viewModelScope
 import com.simohypers.limusic.common.Config
@@ -72,7 +73,6 @@ import limusic.composeapp.generated.resources.collab_remove_own_only
 import limusic.composeapp.generated.resources.cover_saved_on_phone_not_sent
 import limusic.composeapp.generated.resources.cover_saved_on_phone_refused
 import limusic.composeapp.generated.resources.download_nothing_missing
-import limusic.composeapp.generated.resources.downloading
 import limusic.composeapp.generated.resources.downloading_n_songs
 import limusic.composeapp.generated.resources.error
 import limusic.composeapp.generated.resources.playlist
@@ -726,7 +726,7 @@ class PlaylistViewModel(
     fun downloadFullPlaylist() {
         viewModelScope.launch {
             val id = playlistEntity.value?.id ?: return@launch
-            makeToast(getString(Res.string.downloading))
+            makeToast(downloadingToast())
             // getFullTracks stores the full list on the playlist row first, which is what the
             // progress and the Downloads tab count against.
             getFullTracks { tracks ->

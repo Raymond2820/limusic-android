@@ -20,6 +20,7 @@ import com.simohypers.limusic.domain.utils.toAlbumEntity
 import com.simohypers.limusic.domain.utils.toArrayListTrack
 import com.simohypers.limusic.domain.utils.toSongEntity
 import com.simohypers.limusic.logger.LogLevel
+import com.simohypers.limusic.utils.downloadingToast
 import com.simohypers.limusic.viewModel.base.BaseViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -41,7 +42,6 @@ import limusic.composeapp.generated.resources.loading_album
 import org.koin.core.component.inject
 import limusic.composeapp.generated.resources.Res
 import limusic.composeapp.generated.resources.album
-import limusic.composeapp.generated.resources.downloading
 import limusic.composeapp.generated.resources.error
 import limusic.composeapp.generated.resources.playlist_is_empty
 import limusic.composeapp.generated.resources.radio
@@ -280,7 +280,7 @@ class AlbumViewModel(
                 makeToast(getString(Res.string.playlist_is_empty))
                 return@launch
             }
-            makeToast(getString(Res.string.downloading))
+            makeToast(downloadingToast())
             albumRepository.updateAlbumDownloadState(uiState.value.browseId, DownloadState.STATE_DOWNLOADED)
             downloadUtils.downloadTracks(tracks.map { it.toSongEntity() })
         }

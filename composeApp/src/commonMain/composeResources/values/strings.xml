@@ -22,6 +22,7 @@
         <item quantity="other">%1$d followed</item>
     </plurals>
     <string name="downloading">Downloading</string>
+    <string name="download_waiting_offline">No connection. Downloads will start when you\'re back online.</string>
     <string name="show">Show</string>
     <string name="na_na">NA:NA</string>
     <string name="live_badge">LIVE</string>

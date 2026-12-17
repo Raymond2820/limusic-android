@@ -25,6 +25,7 @@ import com.simohypers.limusic.domain.utils.collectLatestResource
 import com.simohypers.limusic.domain.utils.collectResource
 import com.simohypers.limusic.domain.utils.toTrack
 import com.simohypers.limusic.expect.shareUrl
+import com.simohypers.limusic.utils.downloadingToast
 import com.simohypers.limusic.viewModel.base.BaseViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +47,6 @@ import limusic.composeapp.generated.resources.added_to_playlist
 import limusic.composeapp.generated.resources.added_to_queue
 import limusic.composeapp.generated.resources.added_to_youtube_playlist
 import limusic.composeapp.generated.resources.delete_song_from_playlist
-import limusic.composeapp.generated.resources.downloading
 import com.simohypers.limusic.utils.ComposeResUtils
 import limusic.composeapp.generated.resources.songs_refused
 import limusic.composeapp.generated.resources.error
@@ -286,7 +286,7 @@ class NowPlayingBottomSheetViewModel(
                         val refused = songRepository.getSongById(id).first()?.let { downloadUtils.downloadTracks(listOf(it)) }.orEmpty()
                         makeToast(
                             when {
-                                refused.isEmpty() -> getString(Res.string.downloading)
+                                refused.isEmpty() -> downloadingToast()
                                 // No reason for a refusal remembered from an earlier run.
                                 else -> PlaybackRefusals.reasonFor(id)?.let { ComposeResUtils.getResString(ComposeResUtils.StringType.PLAYBACK_REFUSED, it) }
                                     ?: getPluralString(Res.plurals.songs_refused, 1, 1)

@@ -11,6 +11,7 @@ import com.simohypers.limusic.domain.data.model.searchResult.playlists.Playlists
 import com.simohypers.limusic.domain.repository.LocalPlaylistRepository
 import com.simohypers.limusic.domain.repository.PlaylistRepository
 import com.simohypers.limusic.domain.utils.toSongEntity
+import com.simohypers.limusic.utils.downloadingToast
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.simohypers.limusic.domain.repository.SongRepository
 import com.simohypers.limusic.domain.utils.collectResource
@@ -30,7 +31,6 @@ import limusic.composeapp.generated.resources.added_to_playlist
 import limusic.composeapp.generated.resources.adding_to_playlist
 import limusic.composeapp.generated.resources.added_to_queue
 import limusic.composeapp.generated.resources.delete_song_from_playlist
-import limusic.composeapp.generated.resources.downloading
 import limusic.composeapp.generated.resources.downloading_n_songs
 import limusic.composeapp.generated.resources.n_refused_by_youtube
 import limusic.composeapp.generated.resources.songs_refused
@@ -70,7 +70,7 @@ class SongSelectionViewModel(
             val queued = pending.size - refused
             makeToast(
                 when {
-                    refused == 0 -> getString(Res.string.downloading)
+                    refused == 0 -> downloadingToast()
                     queued == 0 -> getPluralString(Res.plurals.songs_refused, refused, refused)
                     else -> getPluralString(Res.plurals.downloading_n_songs, queued, queued) + " · " + getString(Res.string.n_refused_by_youtube, refused)
                 },

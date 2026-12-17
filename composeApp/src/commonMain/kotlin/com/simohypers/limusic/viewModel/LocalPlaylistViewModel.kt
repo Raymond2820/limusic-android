@@ -26,6 +26,7 @@ import com.simohypers.limusic.domain.utils.toSongEntity
 import com.simohypers.limusic.domain.utils.toTrack
 import com.simohypers.limusic.logger.LogLevel
 import com.simohypers.limusic.logger.Logger
+import com.simohypers.limusic.utils.downloadingToast
 import com.simohypers.limusic.viewModel.base.BaseViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,7 +64,6 @@ import limusic.composeapp.generated.resources.removed_from_this_playlist
 import limusic.composeapp.generated.resources.error
 import limusic.composeapp.generated.resources.playlist
 import limusic.composeapp.generated.resources.playlist_is_empty
-import limusic.composeapp.generated.resources.downloading
 import limusic.composeapp.generated.resources.removed_download
 import limusic.composeapp.generated.resources.removed_from_YouTube_playlist
 import limusic.composeapp.generated.resources.suggest
@@ -561,7 +561,7 @@ class LocalPlaylistViewModel(
                 makeToast(getString(Res.string.playlist_is_empty))
                 return@launch
             }
-            makeToast(getString(Res.string.downloading))
+            makeToast(downloadingToast())
             updatePlaylistDownloadState(id, STATE_DOWNLOADED)
             downloadUtils.downloadTracks(tracks)
         }
