@@ -71,6 +71,18 @@
         <item quantity="one">%1$d failed</item>
         <item quantity="other">%1$d failed</item>
     </plurals>
+    <plurals name="downloads_finished_count">
+        <item quantity="one">%1$d song downloaded</item>
+        <item quantity="other">%1$d songs downloaded</item>
+    </plurals>
+    <plurals name="downloads_failed_count">
+        <item quantity="one">%1$d couldn't download</item>
+        <item quantity="other">%1$d couldn't download</item>
+    </plurals>
+    <plurals name="downloads_failed_more_count">
+        <item quantity="one">%1$d more</item>
+        <item quantity="other">%1$d more</item>
+    </plurals>
     <string name="keep_library_downloaded">Keep library downloaded</string>
     <string name="keep_library_downloaded_description">Liked songs, playlists and saved albums. New ones download too, and so do songs added to any downloaded playlist, checked once a day.</string>
     <string name="checking_library">Checking your library…</string>

@@ -39,8 +39,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -80,8 +83,11 @@ import kotlin.time.TimeSource
  * failed on the network keeps its partial file too and is asked for again once a network is back
  * ([Connectivity.reconnects]), or at the next launch.
  *
- * Not yet (5.4c2/c3): downloads that go on with the app in the background, the finish
- * notification, twins, and the backfill of covers and lyrics for songs downloaded before they
+ * With the app in the background, composeApp's BackgroundDownloads keeps the process running for
+ * as long as iOS allows and, when that time is up, holds the queue ([setSuspended]: what is in
+ * flight stops and keeps its partial file, as on a pause); it posts the finish notification from [batchEnded].
+ *
+ * Not yet (5.4c3): twins, and the backfill of covers and lyrics for songs downloaded before they
  * were saved (Android's saveMissing).
  *
  * All state below is touched on the main thread only; the network and file work runs on IO.
@@ -91,7 +97,8 @@ internal class IosDownloadHandler(
     private val streamRepository: StreamRepository,
     private val songRepository: SongRepository,
     private val lyricsCanvasRepository: LyricsCanvasRepository,
-) : DownloadHandler {
+) : DownloadHandler,
+    BackgroundDownloads {
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mainScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val http =
@@ -117,6 +124,14 @@ internal class IosDownloadHandler(
     private var finished = emptySet<String>()
 
     private var userPaused = false
+
+    // The app's background time ran out: nothing runs until it is in front again.
+    private var suspended = false
+
+    // This batch's failures, for the finish notification.
+    private val batchFailures = LinkedHashSet<String>()
+    private val _batchEnded = MutableSharedFlow<DownloadBatch>(extraBufferCapacity = 4)
+    override val batchEnded: SharedFlow<DownloadBatch> = _batchEnded.asSharedFlow()
 
     // No working network, or Wi-Fi only on an expensive one: nothing starts, what ran stops.
     private var offline = false
@@ -246,6 +261,16 @@ internal class IosDownloadHandler(
         }
     }
 
+    override fun setSuspended(suspended: Boolean) {
+        mainScope.launch {
+            if (suspended == this@IosDownloadHandler.suspended) return@launch
+            Logger.i(TAG, if (suspended) "Held: downloads wait for the app to come back" else "Let go: downloads go on")
+            this@IosDownloadHandler.suspended = suspended
+            if (suspended) stopAll() else pump()
+            updateQueue()
+        }
+    }
+
     override fun resumeLeftovers() {
         mainScope.launch {
             ready.join()
@@ -289,7 +314,7 @@ internal class IosDownloadHandler(
     }
 
     private fun pump() {
-        if (held || userPaused || offline || waitingForWifi || PlaybackRefusals.blocked.value != null) return
+        if (held || suspended || userPaused || offline || waitingForWifi || PlaybackRefusals.blocked.value != null) return
         queued
             .asSequence()
             .filter { it !in running }
@@ -332,6 +357,7 @@ internal class IosDownloadHandler(
             // Never the message: it can hold a stream URL, and that has the IP in it.
             Logger.w(TAG, "$id failed: ${error::class.simpleName}")
             _queue.update { it.copy(failed = it.failed + 1) }
+            batchFailures += id
             if (PlaybackRefusals.reasonFor(id) != null && PlaybackRefusals.blocked.value == null) {
                 PlaybackRefusals.rememberDownloadRefusals(listOf(id))
             }
@@ -358,6 +384,7 @@ internal class IosDownloadHandler(
         failedOnNetwork.clear()
         Logger.i(TAG, "Back online: retrying ${again.size} download(s) that failed on the network")
         _queue.update { it.copy(failed = (it.failed - again.size).coerceAtLeast(0)) }
+        batchFailures -= again.toSet()
         again.forEach {
             queued += it
             inFlightStates[it] = DownloadState.STATE_PREPARING
@@ -553,6 +580,7 @@ internal class IosDownloadHandler(
         val remaining = queued.size
         val partial = progress.values.sumOf { it.value / 1000.0 }
         val blocked = PlaybackRefusals.blocked.value
+        val ended = queue.value.takeIf { remaining == 0 && it.done + it.failed > 0 }
         _queue.update {
             val total = it.done + it.failed + remaining
             if (remaining == 0) {
@@ -567,6 +595,14 @@ internal class IosDownloadHandler(
                     offline = offline,
                     blocked = blocked,
                 )
+            }
+        }
+        if (ended != null) {
+            val failedIds = batchFailures.toList()
+            batchFailures.clear()
+            ioScope.launch {
+                val titles = failedIds.mapNotNull { songRepository.getSongById(it).firstOrNull()?.title }
+                _batchEnded.emit(DownloadBatch(ended.done, ended.failed, titles))
             }
         }
         if (remaining > 0 && ticker?.isActive != true) {

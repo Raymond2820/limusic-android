@@ -45,6 +45,8 @@ fun startLimusic() {
     }
     // MainActivity's onStart/onStop: the 50 ms position tick that lyrics follow needs it.
     trackAppVisibility()
+    // Android's foreground DownloadService: downloads go on out of sight, then the finish notification.
+    DownloadsInBackground.start()
     // Android's MediaSession: lock screen, Control Center and headphone controls.
     KoinPlatformTools.defaultContext().get().get<NowPlayingCenter>().start()
     maybeSelfTestStream()
@@ -53,4 +55,5 @@ fun startLimusic() {
     maybeSelfTestBackground()
     maybeSelfTestNowPlaying()
     maybeSelfTestDownload()
+    maybeSelfTestDownloadBackground()
 }

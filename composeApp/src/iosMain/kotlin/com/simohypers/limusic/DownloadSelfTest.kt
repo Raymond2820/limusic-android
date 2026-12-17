@@ -95,7 +95,7 @@ internal fun maybeSelfTestDownload() {
         VIDEO_IDS.forEach(downloads::removeDownload)
         VIDEO_IDS.forEach { expect(reaches(it, DownloadState.STATE_NOT_DOWNLOADED, 10_000), "$it starts not downloaded") }
 
-        val (first, second, third) = VIDEO_IDS.map(::song)
+        val (first, second, third) = VIDEO_IDS.map(::selfTestSong)
         val refused = downloads.downloadTracks(listOf(first, second))
         expect(refused.isEmpty(), "nothing refused ($refused)")
         expect(reaches(first.videoId, DownloadState.STATE_DOWNLOADED, 180_000), "${first.videoId} downloaded")
@@ -245,7 +245,8 @@ private suspend fun checkOffline(
     Logger.i(TAG, "Download self-test: $id lyrics ${if (saved?.error == false) "found" else "missed"}")
 }
 
-private fun song(videoId: String) =
+/** One of the self-test songs ([SONGS]) as the UI would hand it to the download handler. */
+internal fun selfTestSong(videoId: String) =
     SongEntity(
         videoId = videoId,
         duration = "",
