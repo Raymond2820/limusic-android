@@ -431,10 +431,16 @@ fun LibraryScreen(
             signedIn = loggedIn,
             onYouTube = onYouTube,
             onDismiss = { showAddSheet = false },
-            onImportSpotify = {
-                showAddSheet = false
-                navController.navigate(SpotifyImportDestination())
-            },
+            // Not on iOS: unpacking Spotify's data export (a zip) has no iOS implementation.
+            onImportSpotify =
+                if (getPlatform() == Platform.iOS) {
+                    null
+                } else {
+                    {
+                        showAddSheet = false
+                        navController.navigate(SpotifyImportDestination())
+                    }
+                },
             onCreate = { title, toYouTube, onResult ->
                 sharedViewModel.createPlaylist(title, toYouTube) { created ->
                     onResult(created != null)
