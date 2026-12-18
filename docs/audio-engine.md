@@ -1,0 +1,290 @@
+# iOS audio engine (phase 7): design
+
+Status: design, 2026-12-18, branch `audio-engine` (from `ios-port`). No app code yet. Tasks are in `PROGRESS.md` under Phase 7.
+
+## Goal
+
+On iOS, support what `AvPlayerAdapter` ignores today:
+
+- the 10-band equalizer, with Limusic's presets and AutoEq profiles (one stored curve; `MediaPlayerInterface.setEqualizer`)
+- crossfade (duration 1–10 s; "skip inside albums"; off in a Listen Together room)
+- pitch (transpose, −12…+12 semitones) independent of speed (0.2–2.0×)
+- loudness normalization ("Normalize volume") and skip silence, if feasible.
+
+Then show the pitch row (hidden in 5.5) and the audio rows on iOS again. The new engine is a second `MediaPlayerInterface` behind a setting. AVPlayer stays the default until the last task.
+
+## Decision
+
+**Approach A, AVAudioEngine playing local files, with one change: playback starts once the first fragment has arrived, not the whole file.** The Range fetch from 5.4 fills a file in Caches. As each fragment-aligned chunk lands, the next stretch of frames is scheduled on an `AVAudioPlayerNode`. Downloaded songs play straight from their file.
+
+The graph uses only Apple's audio units (`AVAudioUnitEQ`, `AVAudioUnitTimePitch`, AUPeakLimiter), so none of our code runs on the real-time render thread. Kotlin/Native code there would risk GC pauses and allocations, which come out as dropouts.
+
+### Evidence (probe on the Mac, 2026-12-18; same AudioToolbox as iOS, rechecked on iOS in 7.1)
+
+I ran this on two songs the simulator had downloaded (itag 140), with a throwaway Swift probe outside the repo:
+
+| Check | Result |
+|---|---|
+| `AVAudioFile` opens itag 140 | Yes: AAC, 44.1 kHz, stereo |
+| Length it reports | 281.517 s for kJQP7kiw5Fk (`dur` 281.565 s), 359.443 s for fJ9rUzIMcZQ (`dur` 359.491 s). **Real length, not AVPlayer's doubled one** (Known issues). The 48 ms gap is AAC priming. |
+| Decode a whole song | 0.13 s on the Mac (≈0.05% of one core over the song) |
+| Seek to 60 s (`framePosition`) | Exact frame |
+| File layout | Fragmented MP4: `ftyp`, `moov`, `sidx`, then 29 × (`moof` + `mdat`) of ≈10 s / ≈160 KB each |
+| File cut at an arbitrary byte (1 MiB) | Open fails (`2003334207`); at 2 MiB it opens but errors reading the torn fragment |
+| File cut **on a fragment boundary** (163 KB, 487 KB) | Opens; length is exactly the fragments present (9.94 s, 29.91 s); decodes cleanly |
+| Partial file read to its end, then the full file from that frame | **Bit-exact** against one straight decode (max diff 0.0) |
+
+So a song can start after ≈160–260 KB, not ≈4.5 MB, and the switch from the partial file to the grown one is seamless.
+
+### Why not B (keep AVPlayer, add an MTAudioProcessingTap, two AVPlayers for crossfade)
+
+| | A: AVAudioEngine + progressive local file | B: AVPlayer + tap |
+|---|---|---|
+| EQ | `AVAudioUnitEQ`, 10 parametric bands | Our own biquads inside the tap callback |
+| Crossfade | Two player nodes on one clock; the incoming one starts with `play(at:)`, sample-accurate | Two AVPlayers, started by timer; works, not sample-accurate |
+| Gapless (albums, crossfade off) | Next song's segments scheduled on the same node: no gap | Two players or `AVQueuePlayer`; small gap |
+| **Pitch without speed** | `AVAudioUnitTimePitch.pitch` (cents) | **AVPlayer can't transpose.** `audioTimePitchAlgorithm` only keeps pitch steady while the rate changes. The only way is a pitch shifter inside the tap: either a phase vocoder we write ourselves, or AUNewTimePitch hosted in the tap. That needs a ring buffer and pre-roll, because the unit pulls variable amounts of input, and it adds latency AVPlayer doesn't account for. Possible, but fragile, and it's our code on the render thread. |
+| Normalization (boost up to +6 dB) | Per-deck gain unit + AUPeakLimiter | `AVPlayer.volume` caps at 1.0, so boosting needs gain and a limiter in the tap |
+| Skip silence | Feasible: we can read ahead in the file (see below) | No: a tap can't skip ahead |
+| Code on the render thread | None (Apple's units only) | The tap callback, in C via cinterop (Kotlin is unsafe there) |
+| Song length | `AVAudioFile` reads the real length | Still AVPlayer's doubled length, `dur` workaround stays |
+| Start delay | Resolve + one ≈256 KB request (measured in 7.2) | Unchanged |
+| Background energy | **Unknown, the main risk:** decoding moves into our process, and the I/O cycle is ours | Unchanged, plus the tap's cost |
+
+B is weakest exactly where the user asked for something new (pitch), and it keeps the duration workaround. A gives every feature with Apple's DSP, and the probe removed its main drawback (waiting for the whole file).
+
+### Other options looked at
+
+- AVSampleBufferAudioRenderer + render synchronizer: streams compressed AAC, but has no EQ or transpose. Rejected.
+- AudioQueue / raw AUGraph: lower level and no gain over AVAudioEngine's units. Rejected.
+- Our own fMP4 demuxer + AudioConverter feeding an `AVAudioSourceNode`: not needed, since `AVAudioFile` reads fragment-aligned prefixes.
+
+## Architecture
+
+Everything new lives in `core/data/src/iosMain/.../data/mediaservice/engine/`. `AvPlayerAdapter` is **frozen** for the whole phase (no edits), so Standard stays exactly today's code.
+
+```
+ Caches/engine/<id>.part ─┐                                        (main thread: control; Apple units: DSP)
+ downloads/<id>.m4a ──────┤
+                          ▼
+  TrackSource ── AVAudioFile per fragment-aligned prefix ── schedules segments on ──► Deck
+                                                                                      │
+   deck A: AVAudioPlayerNode ─► gain A (AVAudioUnitEQ, 0 bands, globalGain) ─┐
+   deck B: AVAudioPlayerNode ─► gain B (same) ───────────────────────────────┤
+                                                                             ▼
+   mix (AVAudioMixerNode) ─► eq (AVAudioUnitEQ, 10 bands) ─► timePitch (AVAudioUnitTimePitch)
+       ─► limiter (AUPeakLimiter) ─► mainMixerNode (outputVolume = volume × sleepFade) ─► output
+```
+
+The order follows Android's sink (EQ → loudness → sleep fade → speed/pitch), so a bass boost moves with the transpose as it does on Android. Loudness is per deck, so each song in a crossfade keeps its own gain (Android's #79/#95 reasoning).
+
+| Class | Role |
+|---|---|
+| `EnginePlayerAdapter : MediaPlayerInterface` | The second player. Holds the playlist (`EngineQueue`, a copy of AvPlayerAdapter's queue/shuffle/repeat logic, so AvPlayerAdapter stays untouched), the state machine, listeners, the 250 ms state poll (as today), crossfade, prefetch. Reads its own settings from `DataStoreManager` (crossfade on/duration/skip album, normalize, skip silence), the way Android's `CrossfadeExoPlayerAdapter` does, so the shared handler needs no change. |
+| `AudioGraph` | Owns `AVAudioEngine` and the nodes above. Bypass rules, rebuild after a configuration change or media-services reset, heard-position latency. |
+| `Deck` | One `AVAudioPlayerNode` + its gain unit. Schedules a `TrackSource`'s segments, reports frames played, completion callbacks (`.dataPlayedBack`, so "ended" means heard). |
+| `TrackSource` | One song as local frames: a finished download, a complete cache file, or a `.part` still growing. `playableFrames` (StateFlow), `complete`, `lengthFrames`. Opens a new `AVAudioFile` at each fragment boundary and hands the new range to its deck. |
+| `ProgressiveFetch` | Fills `Caches/engine/<id>.part` in fragment-aligned Range chunks (see below), through `RangeFetcher`. |
+| `RangeFetcher` | The chunk loop pulled out of `IosDownloadHandler.fetch` (4 MiB Range requests, retries, 403/410 renew, 416, 429 → `PlaybackRefusals`). Downloads and the engine share it. |
+| `Mp4Fragments` | Walks top-level boxes of the bytes on disk: header end, complete `moof`+`mdat` pairs, byte offsets of fragment ends. No `sidx` needed. |
+| `EngineCache` | `Caches/engine/`: `<id>.part` / `<id>.m4a` / `<id>.dur`, LRU by size (100 MB), keeps current/previous/next, trims at launch. |
+| `StreamDeck` | AVPlayer for items the engine can't read: live streams and HLS audio fallbacks (#802, `HlsAudioFallbacks`). Effects off, no crossfade (Android skips both for live/HLS too). |
+| `AudioEngineChoice` | The Standard/Advanced setting, the launch canary and the env override (see Fallback switch). |
+
+Reused unchanged: `PlaybackAudioSession` (category, interruptions, headphones-out, media reset), `NowPlayingCenter` (it only listens to `handler.player`), `streamRepositoryResolver` (same resolve order: downloaded file → fresh saved URL → `getStream`), `DownloadFiles`, `IosDownloadTwins`.
+
+### Threading
+
+Control runs on the main thread, as with AvPlayerAdapter (the handler calls the player there). Completion handlers arrive on AVFoundation threads and only `dispatch_async` to main. Fetching and file opening run on `Dispatchers.IO`. No Kotlin code on the render thread.
+
+## How it plugs into the handler
+
+`MediaServiceHandlerImpl` is shared and stays unchanged. It takes `player` from Koin once, at construction (`override val player = getKoin().get()`), so `loadMediaService()` (Loader.ios.kt) picks the class at launch:
+
+```kotlin
+single<MediaPlayerInterface> {
+    if (AudioEngineChoice.advanced()) EnginePlayerAdapter(streamRepositoryResolver(get(), get()), get(), get())
+    else AvPlayerAdapter(streamRepositoryResolver(get(), get()))
+}
+```
+
+Hence a change of engine takes effect at the next launch. Switching while running would need a proxy player or changes to the handler. It's not worth it for a setting you flip once.
+
+What the handler already sends, and how the engine takes it:
+
+| Handler call (shared) | Engine |
+|---|---|
+| `setEqualizer(bands, preamp)` (flat when off or AutoEq cleared) | `eq.bands[i]`: `.parametric`, `frequency` = 31…16 000 Hz, `bandwidth` = **1.0 octave** (Android's Q 1.41 ≈ √2 ↔ BW = 2/ln2 · asinh(1/(2Q)) = 1.003 oct), `gain` = band dB (clamped to the unit's −96…24); `eq.globalGain` = preamp. Flat curve → `eq.bypass = true`. AutoEq writes the same bands/preamp (AutoEqViewModel → DataStore), so presets and AutoEq profiles need nothing extra. |
+| `playbackParameters = (speed, 2^(semitones/12))` | `timePitch.rate = speed`; `timePitch.pitch = 1200·log2(pitch)` cents (= semitones × 100). Both 1 → `timePitch.bypass = true` (no cost, no added latency). |
+| `volume`, `sleepFadeFactor` | `mainMixerNode.outputVolume = volume × sleepFadeFactor`. Decks' own volumes belong to the crossfade ramp, the same split as Android. |
+| `crossfadeSuppressed`, `albumTrackIds` | Crossfade rules (below) |
+| `skipSilenceEnabled` | Not sent by the handler (see Skip silence); the engine reads `dataStoreManager.skipSilent` itself |
+| `setQueue`, `seekTo`, `play/pause`, … | As AvPlayerAdapter (same keep-the-loaded-song rule in `setQueue`) |
+| `audioSessionId` | Unset, as today; the system-EQ broadcast stays a no-op |
+
+## Fetch and prefetch
+
+**Chunk plan for a stream** (`ProgressiveFetch`):
+
+1. `bytes=0-262143` (256 KB: header + `sidx` + 1–2 fragments). `Mp4Fragments` finds the last complete fragment. Open `AVAudioFile`, schedule `[0, framesInPrefix)`, play. This is the cold start.
+2. Then chunks growing 512 KB → 1 MiB → 4 MiB, each ending on a fragment end when the offsets are known (else on a byte count, with the torn tail simply not scheduled yet). After each chunk: reopen, schedule `[previousEnd, newEnd)`. The probe shows the splice is bit-exact.
+3. Finished: rename `.part` → `.m4a`, write `.dur`. The source is complete, and its length is the file's own.
+
+If the file isn't fragmented MP4 (no `moof` after the header), the engine falls back to fetching the whole file before it plays and logs `engine: not fragmented, whole-file`. HLS or live goes to `StreamDeck`. Downloaded songs: one segment from the download, no network.
+
+**Running dry** (network slower than playback): the deck's last scheduled segment completes before the end of the song. Report BUFFERING (as AVPlayer's waiting state does today), keep the engine running, schedule again when the next chunk lands.
+
+**Seeking** inside the fetched range: `deck.stop()`, schedule from the target frame, play. Beyond it: BUFFERING until the sequential fetch gets there (on Wi-Fi the whole file comes in a few seconds), and the remaining chunks merge into one request. No separate range fetches.
+
+**Errors:** 403/410 → one fresh resolve (`invalidateFormat`) and continue from the same byte offset; a URL that fails twice → `PlayerError` (codes as AvPlayerAdapter: 2004/2005). A file that won't open → one retry that skips the cached/downloaded copy (as the resolver's `retry`), then the error.
+
+**Prefetch of the next song:**
+
+- After the current song has played 30 s, or as soon as fewer than 60 s remain: resolve the next item (the URL lands in the format table, as today).
+- When fewer than `max(45 s, crossfade + 15 s)` remain: fetch its first chunk (256 KB) and open it. Everything else is fetched once it is current. A song skipped after a few seconds then costs ≤ 1 MB, not a whole file.
+- Gapless/crossfade only happens when the next item's head is open in time. Otherwise the current one ends and the next loads cold, as Android does.
+- In the background: the fetches run while audio plays, so the app is awake. **The engine is never stopped between songs while `playWhenReady`**: it renders silence during a cold load. Otherwise iOS may suspend the app in the gap and auto-advance would die on the lock screen. That's the one thing AVPlayer did for us implicitly.
+
+**Cache:** `Caches/engine/`, up to 100 MB LRU. Current, previous and next are never evicted. Going back to the previous song plays from cache. iOS may purge Caches, which only costs a re-fetch.
+
+## Start latency
+
+| Case | Expected path | Target (measured in 7.2/7.14, Wi-Fi) |
+|---|---|---|
+| Cold tap, streamed | resolve (same as today) + one 256 KB request + open (< 10 ms) | median ≤ Standard + 300 ms, p90 ≤ Standard + 800 ms; cellular median ≤ Standard + 500 ms |
+| Next song, prefetched | already open | gapless: no gap; crossfade: starts on its sample |
+| Downloaded song | open the file | ≤ 100 ms after the tap reaches the player |
+
+Measured from `app.log` timestamps: `engine start <id>: resolve X ms, head Y ms (Z KB), open W ms, first render T ms`. The same "tap → playing" interval is logged for Standard (load → `timeControlStatus` playing). A self-test (`LIMUSIC_SELFTEST_ENGINE_START`) runs 10 songs cold, with the cache emptied first, under each engine and logs median and p90.
+
+## Crossfade timing
+
+The rules are Android's (`CrossfadeExoPlayerAdapter.maybeStartCrossfade`):
+
+- Crossfade happens only if it's on, not suppressed (Listen Together), not repeat-one, a next item exists and its head is open, neither song is live/HLS, and it's not within an album when "skip inside albums" is on (`albumTrackIds`).
+- Only on auto-advance. A manual skip cuts, as on Android.
+- `fade = min(setting, current/2, next/2)`, in wall time. The setting is wall time; the source runs at `speed`, so the fade starts at source frame `endFrame − fade × speed × sampleRate`. (The speed sheet locks speed/pitch while crossfade is on, on every platform; the formula still handles a speed set earlier.)
+- Start: compute the host time at which deck A reaches that frame (`playerTimeForNodeTime`), then `deckB.play(at:)` it. The overlap starts on the sample, whatever the main thread is doing. `onMediaItemTransition(AUTO)` fires at fade start, as on Android, so the UI, lock screen and scrobbler change with the sound.
+- Ramp: linear, deck volumes stepped every 50 ms on main (Android's step and shape). The ramp writes deck volumes only, never the user's volume.
+- End: deck A stops, its source closes, and the decks swap roles. Pause, seek, skip, a new queue or stop mid-fade **cut** it: A stops, B goes to full volume (Android's `cancelFade`).
+- Without crossfade (or when it's not allowed): the next song's segments are scheduled on the same deck straight after the current one, for a sample-accurate gapless join. The transition fires on the last segment's `.dataPlayedBack` callback.
+- Detecting the start doesn't rely on the 50 ms handler tick: the start frame is known when the next head opens, and a one-shot timer arms `play(at:)` a second ahead.
+
+## Pitch and speed
+
+`AVAudioUnitTimePitch` after the EQ: `rate` 0.2–2.0 (unit range 1/32–32), `pitch` −1200…+1200 cents (unit range ±2400). Bypassed at 1.0/0 to save CPU and latency.
+
+**Position under speed:** the player node renders source frames, so `playerTime.sampleTime` stays in song time at any rate. This is to be confirmed in 7.10 by playing 60 s of song at 1.5× and checking it takes 40 s.
+
+## Normalization (Volume stabilization)
+
+Feasible: Android's formula, gain = 10^(min(−loudnessDb, 6)/20), with no value or one outside ±20 dB meaning 1. The value comes from `streamRepository.getFormatFlow(id).loudnessDb`, as in `CrossfadeExoPlayerAdapter.loadLoudness`.
+
+The gain goes on the song's deck gain unit (`globalGain` in dB, −96…24). The shared limiter is unbypassed only while some gain is above 0 dB. Android's limiter has an instant attack and 100 ms release; AUPeakLimiter's attack/decay are set as close as the unit allows (attack ≈ 1 ms, release 100 ms). The sound may differ slightly at peaks; this is noted, not hidden.
+
+`loudnessGain` is ~5 lines in the Android-only `:media3` module, so iOS gets a copy (with a "keep in step" comment) instead of moving it into shared code.
+
+## Skip silence
+
+Feasible with A, and absent from B. Because the song is a local file, a background pass can decode each fragment as it lands (0.13 s per whole song on the Mac) and find runs below −60 dBFS that last ≥ 2 s (Android's `SilenceSkippingAudioProcessor(2_000_000 µs, …)` thresholds). Scheduling then leaves them out, keeping 20 ms ramps at the cut edges. The position jumps over the cut, as Media3's does.
+
+**Found while reading Android: the setting reaches no player there.** `MediaServiceHandlerImpl` reads `skipSilent` into a private field (line 349) and never uses it, and nothing else sets `skipSilenceEnabled` on the adapter. So "Skip silence" currently does nothing on Android. Fixing that is a shared change and outside this branch.
+
+For iOS, skip silence is the **last feature task, optional (7.13)**. Decide before starting it whether iOS should have it while Android doesn't. If skipped, its row stays hidden on iOS, as today.
+
+## Lyrics sync and latency
+
+AVPlayer's `currentTime` is what you hear: it already accounts for output latency (4.6 found no compensation was needed). The engine's player time is what has been *rendered*, which runs ahead of the ear by the graph's and the route's latency. That's a few ms on the speaker and ≈150–250 ms on AirPods/Bluetooth.
+
+So `currentPosition` reports the heard position:
+
+```
+heard = renderedSourceFrames/sr − (deck.outputPresentationLatency + session.ioBufferDuration) × speed
+```
+
+`AVAudioNode.outputPresentationLatency` (iOS 13+) covers the units downstream and the output, including Bluetooth. In 7.7 the components are logged on speaker, wired and AirPods, and the session's `outputLatency` is the fallback when the property reads 0. Clamped at ≥ 0, never below the last seek target.
+
+Checks: lyrics by ear against Standard on the same song (speaker and AirPods); lock-screen position against the app; Listen Together position (uses the same value).
+
+## Session, background and controls (everything confirmed in 4.5b)
+
+| 4.5b item | With the engine |
+|---|---|
+| Background playback, auto-advance while locked | `UIBackgroundModes: audio` + category playback (unchanged). The engine keeps running between songs while `playWhenReady`. Prefetch runs while audio plays. |
+| Lock screen / Control Center info and controls, AirPods buttons | `NowPlayingCenter` unchanged (listener on `handler.player`); remote commands → same calls |
+| Accurate scrubbing | Frame-exact seek in the file (probe); `heard` position reported |
+| Interruptions (calls, Siri, timers) | `PlaybackAudioSession` unchanged. iOS stops the engine on "began", so on "ended" + ShouldResume: `engine.start()`, then the deck plays. |
+| Headphones out pauses | Same `onOutputLost`. Also `AVAudioEngineConfigurationChangeNotification` (route/sample-rate change stops the engine): rebuild connections with the new output format, reschedule from the heard position, resume only if playing. |
+| Media services reset | Rebuild the whole `AudioGraph`, reschedule, keep state |
+| Songs end at their real length | The real length comes from the file (probe). While streaming, the URL's `dur` is shown until the file is complete; the end is the last real frame either way. |
+| Offline downloads | `TrackSource` over the download (`DownloadFiles.finishedFile`, twins via `IosDownloadTwins.saved`), no network |
+| Lyrics in sync | Above |
+
+**Pause:** `deck.pause()`, then after 1 s still paused, `engine.pause()`, so a paused app doesn't keep an I/O cycle running (AVPlayer costs nothing when paused). Resume does `engine.start()` then `deck.play()`.
+
+## Performance targets
+
+Baselines come first (7.2): Standard on the iPhone 15 Pro Max, Release, the 4.9 method (`xctrace record --all-processes`, Time Profiler + Thermal State; GPU/FPS for foreground). **AVPlayer decodes in the system media daemons, not in our process.** So every CPU number is the sum of our app + `mediaplaybackd` + `audiomxd` + `mediaserverd` (whichever exist on that iOS), never the app alone. A small script (`scripts/cpu-by-process.sh`, 7.2) sums the exported time profile by process.
+
+| # | Scenario | Target for Advanced |
+|---|---|---|
+| P1 | Locked, steady playback, effects off, 60 s × 3 runs | total CPU ≤ Standard × 1.25 **and** ≤ Standard + 0.6 s CPU per minute (1% of one core) |
+| P2 | P1 with a non-flat EQ | ≤ P1 + 0.6 s/min |
+| P3 | P1 with pitch +3 (TimePitch on) | ≤ P1 + 1.8 s/min (3% of a core) |
+| P4 | 60-min locked playlist from 100%, once on downloads in airplane mode (no network noise), once on Wi-Fi; Power Profiler instead if `xcrun xctrace list templates` shows it for the device | battery drop ≤ Standard + 1 point; thermal state Nominal throughout |
+| P5 | Foreground, Classic full player, word-synced lyrics, 20 s (4.9's scene) | app CPU ≤ 4.9's 11.5 s + 0.5 s; GPU/FPS unchanged |
+| P6 | Start delay | table in Start latency |
+| P7 | Memory | resident ≤ Standard + 20 MB |
+| P8 | Data | a song skipped after 5 s costs ≤ 1 MB more than Standard (bytes logged per song) |
+| P9 | Paused 60 s in front | no I/O cycle (engine paused); CPU ≈ Standard |
+
+What can be tuned if P1 misses: `preferredIOBufferDuration` (larger buffers mean fewer wake-ups; try 0.046 and 0.093 s while locked), bypassing idle units, and pausing the engine sooner. If it still misses, see risk R1.
+
+## Risks
+
+| # | Risk | Mitigation / when it shows |
+|---|---|---|
+| R1 | **Background energy:** AVPlayer may use system optimizations (large buffers, decoding outside our process) that an engine can't. | Measured in 7.2 on the bare proof graph, before the adapter exists. If the bare engine already misses P1 by a lot, stop and decide (keep A only while effects are on, or B for EQ only). |
+| R2 | `AVAudioFile` on iOS behaves differently from the Mac probe | 7.1 reruns the probe's checks on the simulator and the iPhone |
+| R3 | Some streams aren't fragmented, or come from other clients' URLs (VISIONOS, TVHTML5_SIMPLY) with another layout | Whole-file fallback; `StreamDeck` for HLS. 7.1 checks one URL from each client the chain returns. |
+| R4 | Lyrics drift from latency mis-estimated on Bluetooth | 7.7 logs the components, checked by ear against Standard |
+| R5 | Configuration changes (AirPods in/out, CarPlay later, sample-rate changes) stop the engine silently | Handled in 7.6, checked by hand on the device |
+| R6 | Data use or googlevideo throttling of progressive fetch differs from AVPlayer's | Same Range requests as downloads (5.4), bytes logged (P8) |
+| R7 | The EQ response differs from Android's RBJ curve | 7.9: offline-render test against the RBJ formula, ±0.5 dB at the 10 centres and ±1 dB between them |
+| R8 | Two players' worth of playlist logic drift apart | `EngineQueue` is a copy for now; if Advanced becomes the default, a later task can make AvPlayerAdapter use it |
+| R9 | Kotlin/Native and AVFAudio interop gaps (`scheduleSegment` with callback type, `AVAudioTime`) | 7.1 uses each API once |
+
+## Fallback switch
+
+- **Setting:** Settings → Playback → "Audio engine: Standard / Advanced", iOS only. Stored in `NSUserDefaults` (`limusic.audioEngine`), not DataStore, because `loadMediaService()` reads it before anything else. Subtitle: "Takes effect the next time Limusic starts."
+- **Standard = today, exactly:** `AvPlayerAdapter` is not edited in phase 7, and with Standard none of the new classes are created. The UI rows the standard engine ignores (EQ, crossfade, pitch, normalize) follow the engine, see below.
+- **Launch canary:** `AudioEngineChoice` sets `engineStarting` before the first `engine.start()` of a run and clears it after the first rendered buffer. Found still set at two launches in a row → switch to Standard and log `audio engine: reverted to standard after failed starts`.
+- **Env override for tests:** `LIMUSIC_ENGINE=standard|advanced` (`SIMCTL_CHILD_…` / `devicectl --environment-variables`) wins over the setting. The existing self-tests (Player, Queue, Background, NowPlaying, Download) run under both.
+- **Default:** Standard until 7.15 decides.
+
+### UI: rows follow the engine
+
+Today on iOS the EQ and crossfade rows show but do nothing (only the pitch row was hidden, in 5.5). The audio group (Normalize, Skip silence, …) is Android-only. A composeApp `expect` says which features the running player supports. Android's actual returns today's answers, so Android's UI doesn't change. iOS answers from the engine: Standard hides EQ, crossfade and pitch (playback is identical to today, only rows that did nothing are hidden). Advanced shows what's done so far.
+
+## Shared code changes (the complete list)
+
+| File (shared) | Change | Why | Effect on Android |
+|---|---|---|---|
+| `composeApp/.../expect/AudioFeatures.kt` (new, + Android/iOS actuals) | `expect fun audioFeatures(): AudioFeatures` (eq, crossfade, pitch, normalize, skipSilence, engineChoice) | Rows follow the iOS engine | Android actual returns today's values (all on, engineChoice off) |
+| `composeApp/.../ui/component/ModalBottomSheet.kt` | Pitch row: `getPlatform() != Platform.iOS` → `audioFeatures().pitch` | Pitch back on iOS (Advanced) | None |
+| `composeApp/.../ui/screen/home/SettingScreen.kt` | Engine row (iOS only); EQ/crossfade rows gated by `audioFeatures()`; Normalize (and Skip silence, if 7.13) rows for iOS | Settings | None (Android branches untouched) |
+| `composeApp/src/commonMain/composeResources/values/strings.xml` | New keys: `audio_engine`, `audio_engine_standard`, `audio_engine_advanced`, `audio_engine_restart_hint` | No text in code | Unused strings |
+
+Not touched: `MediaServiceHandlerImpl`, `MediaPlayerInterface`, `DataStoreManager`, `:media3`, `AvPlayerAdapter`.
+
+## Tests
+
+- **Unit, no device:** `core/data/src/iosTest` (new), run with `./gradlew :data:iosSimulatorArm64Test`. Covers `Mp4Fragments` on fixture bytes, the chunk plan, the crossfade start-frame maths, and the EQ/limiter/time-pitch response through `AVAudioEngine` in **offline manual rendering mode** (no audio hardware needed).
+- **Simulator self-tests** (env vars, app.log PASS/FAIL, as today): `ENGINE_PROOF` (7.1), the existing Player/Queue/Background/NowPlaying/Download tests with `LIMUSIC_ENGINE=advanced`, plus `ENGINE_START`, `ENGINE_GAPLESS`, `ENGINE_CROSSFADE`, `ENGINE_FX`.
+- **On the iPhone:** the 4.5b list by hand on Advanced, lyrics by ear (speaker + AirPods), crossfade and gapless while locked, Instruments P1–P9.
+
+## Measurements
+
+Filled in by 7.2 (baselines, bare engine) and 7.14 (final). Each line: date, build, scenario, the numbers, and the command used.
+
+- (none yet)
