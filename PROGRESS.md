@@ -47,8 +47,7 @@ Design: `docs/audio-engine.md` (approach A, AVAudioEngine on local files filled 
   Done when: iosTest for the start-frame maths; `ENGINE_CROSSFADE` self-test (fade starts within 10 ms of its frame, one transition, outgoing deck stopped after the fade, a seek mid-fade keeps the incoming song) PASS; on the iPhone locked: 3 fades at 3 s and 10 s, an album with skip-inside-albums, a manual skip cuts.
 - [ ] 7.12 Normalization on Advanced: Android's `loudnessGain` (iOS copy), per-deck gain, limiter only while boosting, Normalize row on iOS (Advanced).
   Done when: iosTest renders a full-scale signal at +6 dB offline and no sample exceeds 0 dBFS; two songs with different `loudnessDb` crossfade, each with its own gain (self-test log); by ear on the iPhone.
-- [ ] 7.13 Skip silence (optional, ask first: the setting reaches no player on Android, see the design). Pre-scan per fragment, schedule around silences of ≥ 2 s below −60 dBFS, 20 ms edge ramps; row on iOS (Advanced).
-  Done when: iosTest on a fixture with planted silence; by ear on a song with a long silent outro; or: decided not to do it, row stays hidden.
+- 7.13 Skip silence: skipped for now (decided 2026-12-18); the row stays hidden on iOS. If it comes back: pre-scan per fragment, schedule around silences of ≥ 2 s below −60 dBFS, 20 ms edge ramps (design, Skip silence).
 - [ ] 7.14 Performance pass, Release on the iPhone: P1–P9 against 7.2's baselines, tune the I/O buffer duration and bypasses, fix what misses.
   Done when: every target met or the miss written down with its numbers and agreed with the user; thermal Nominal throughout; lyrics still in sync after tuning.
 - [ ] 7.15 Full test and decision: Release .ipa (`scripts/build-ipa.sh`) installed on the iPhone, Advanced selected: the 4.5b list, downloads/offline, EQ/AutoEq, pitch, crossfade, normalization, lyrics, a day of normal use. Then decide with the user whether Advanced becomes the default (Standard stays selectable either way).
@@ -59,6 +58,8 @@ CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater. (Equalize
 - Native iOS look (SwiftUI tab bar, Liquid Glass): tried as phase 6 and abandoned on 2026-12-17; don't propose it again unless I ask.
 
 ## Notes and decisions
+
+Phase 7 decisions (2026-12-18): under the Standard engine the EQ, crossfade and pitch rows are hidden on iOS (they do nothing there; playback unchanged), done in 7.5. Skip silence on iOS (7.13) is skipped for now.
 
 In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and `docs/ios-history.md` (phases 0–5). Personal identifiers (device UDID, Team ID, LiveContainer id) are in the gitignored `iosApp/local.env` and `iosApp/Local.xcconfig`; see the top of that file.
 
@@ -100,6 +101,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-18  7.0  decisions: hide EQ/crossfade/pitch rows under Standard (7.5); skip 7.13 (skip silence) for now
 2026-12-18  7.0  phase 7 designed (docs only): `docs/audio-engine.md` picks AVAudioEngine on local files filled fragment by fragment (a Mac probe on downloaded itag 140 files: AVAudioFile reads the real length, opens fragment-aligned prefixes, splices bit-exact); tasks 7.1–7.15 above
 2026-12-17  housekeeping  phase 6 (native iOS look) abandoned, `native-ui` branch deleted (nothing kept); phases 0–5 moved to docs/ios-history.md; phase 7 (audio engine) is the next possible phase
 2026-12-16  5.5  hidden on iOS: Spotify import entry in the new-playlist sheet (LibraryScreen passes no onImportSpotify) and the pitch row of the speed/pitch sheet (ModalBottomSheet); Android unchanged; composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing)
@@ -109,4 +111,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-16  5.4c1  iOS network: `watchConnectivity()` in core/common iosMain (NWPathMonitor → Connectivity, NetworkCost.expensive), started in startLimusic; IosDownloadHandler waits offline and on an expensive network with Wi-Fi only (stops in-flight, keeps .part, DownloadQueue.offline/waitingForWifi), keeps a network failure's .part and retries it on Connectivity.reconnects; download self-test extended (Wi-Fi hold, offline cut mid-download, resume) PASS in the simulator; common/data/composeApp iOS compile, common+data host tests, assembleDebug OK
 2026-12-16  5.4b  iOS offline playback: streamRepositoryResolver returns the download's file URL first (skipped on retry), AvPlayerAdapter takes the length from `<id>.dur` (written at finish from the URL's `dur`; AV says 563 s for 281.6 s); IosDownloadHandler saves the cover (Coil singleton disk cache, coil added to :data iosMain) and lyrics (Android's saveLyrics) after each download; download self-test extended (plays the file, real length, ends at real end, cover, lyrics) PASS in the simulator; data+composeApp iOS compile, data host tests, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing)
 2026-12-15  4.10  no playback in LiveContainer: visitor id refused by VISIONOS (400 FAILED_PRECONDITION, ~1 in 20 fresh ids) and kept for good; replaced once on that answer and saved (onVisitorDataRenewed); sim check with the phone's id: replaced, plays; scraper+data host tests, iOS compile, assembleDebug OK
-2026-12-15  5.1  iOS sign-in: WKWebView PlatformWebView (default persistent store, Safari user agent like Android's WebView default), cookie manager over WKHTTPCookieStore (observed snapshot), freshYouTubeJar in a hidden WKWebView; composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing); Debug built and installed on the iPhone, launch refused until the dev profile is trusted on the phone

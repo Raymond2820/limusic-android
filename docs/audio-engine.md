@@ -190,7 +190,7 @@ Feasible with A, and absent from B. Because the song is a local file, a backgrou
 
 **Found while reading Android: the setting reaches no player there.** `MediaServiceHandlerImpl` reads `skipSilent` into a private field (line 349) and never uses it, and nothing else sets `skipSilenceEnabled` on the adapter. So "Skip silence" currently does nothing on Android. Fixing that is a shared change and outside this branch.
 
-For iOS, skip silence is the **last feature task, optional (7.13)**. Decide before starting it whether iOS should have it while Android doesn't. If skipped, its row stays hidden on iOS, as today.
+**Decided 2026-12-18: skipped for now (7.13).** The row stays hidden on iOS, as today. The approach above stays here in case it comes back.
 
 ## Lyrics sync and latency
 
@@ -264,7 +264,7 @@ What can be tuned if P1 misses: `preferredIOBufferDuration` (larger buffers mean
 
 ### UI: rows follow the engine
 
-Today on iOS the EQ and crossfade rows show but do nothing (only the pitch row was hidden, in 5.5). The audio group (Normalize, Skip silence, …) is Android-only. A composeApp `expect` says which features the running player supports. Android's actual returns today's answers, so Android's UI doesn't change. iOS answers from the engine: Standard hides EQ, crossfade and pitch (playback is identical to today, only rows that did nothing are hidden). Advanced shows what's done so far.
+Today on iOS the EQ and crossfade rows show but do nothing (only the pitch row was hidden, in 5.5). The audio group (Normalize, Skip silence, …) is Android-only. A composeApp `expect` says which features the running player supports. Android's actual returns today's answers, so Android's UI doesn't change. iOS answers from the engine: Standard hides EQ, crossfade and pitch (playback is identical to today, only rows that did nothing are hidden; decided 2026-12-18). Advanced shows what's done so far.
 
 ## Shared code changes (the complete list)
 
