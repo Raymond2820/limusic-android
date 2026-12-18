@@ -5,14 +5,14 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 ## Current state
 
-- Phase: phases 0–5 done. Phase 7 (audio engine) planned on branch `audio-engine`: design in `docs/audio-engine.md`, tasks below.
-- Android build: passes (assembleDebug, 2026-12-16)
+- Phase: phases 0–5 done. Phase 7 (audio engine) on branch `audio-engine`: design in `docs/audio-engine.md`, tasks below; 7.1 proof PASS on simulator and iPhone.
+- Android build: passes (assembleDebug, 2026-12-18)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
 - In progress: none
 
 ## Next up
 
-7.1 Engine proof (the first unchecked task of Phase 7).
+7.2 Baselines and the energy gate (Release on the iPhone).
 
 ## Tasks
 
@@ -23,7 +23,7 @@ Phases 0–5 (iOS targets, launch, streams, playback, the rest) done 2026-12-16;
 ### Phase 7: audio engine (branch `audio-engine`)
 Design: `docs/audio-engine.md` (approach A, AVAudioEngine on local files filled fragment by fragment). Rules for every task: `AvPlayerAdapter` is not edited; Standard stays the default until 7.15; shared code only as listed in the design's table; Android unchanged. Checks for every task that touches code: `:data` (and `:composeApp` if touched) `compileKotlinIosSimulatorArm64`, `:androidApp:assembleDebug`, host tests of touched modules (composeApp 75/76 expected, AppearanceTest pre-existing), plus the task's own "done when".
 
-- [ ] 7.1 Engine proof, not wired into the app: `EngineProofSelfTest` (`LIMUSIC_SELFTEST_ENGINE_PROOF=1`) builds a bare graph (player node → EQ → time-pitch → output) and plays (a) a downloaded file, (b) a stream fetched as 256 KB head + the rest, scheduled fragment by fragment. Play, pause/resume, seek 60 s, seek to end−5 s, ends on its own. Logs AVAudioFile's length against `dur`, the splice frames, the heard position against the expected one, head/whole fetch times, and the layout of the URL from each client the chain returns (WEB_REMIX, VISIONOS, TVHTML5_SIMPLY if reachable).
+- [x] 7.1 Engine proof, not wired into the app: `EngineProofSelfTest` (`LIMUSIC_SELFTEST_ENGINE_PROOF=1`) builds a bare graph (player node → EQ → time-pitch → output) and plays (a) a downloaded file, (b) a stream fetched as 256 KB head + the rest, scheduled fragment by fragment. Play, pause/resume, seek 60 s, seek to end−5 s, ends on its own. Logs AVAudioFile's length against `dur`, the splice frames, the heard position against the expected one, head/whole fetch times, and the layout of the URL from each client the chain returns (WEB_REMIX, VISIONOS, TVHTML5_SIMPLY if reachable).
   Done when: PASS in the simulator **and** on the iPhone (devicectl launch with the env var); the Mac probe's results (real length, fragment-aligned open, bit-exact splice) hold on iOS; no app path changed. **Gate:** if AVAudioFile can't read these files on iOS, stop and revisit the design (B or our own demuxer) with the user.
 - [ ] 7.2 Baselines and the energy gate, on the iPhone, Release: `scripts/cpu-by-process.sh` (sums an exported time profile per process: app + media daemons). Standard: P1 (locked, 3 × 60 s), P5, P9, start delay of 10 cold songs on Wi-Fi and cellular. The 7.1 proof graph: P1 and its start delay. Numbers into `docs/audio-engine.md` (Measurements).
   Done when: numbers written; P1 for the bare engine within target (else stop and decide with the user, risk R1); start-delay targets met (else add a task to shrink the first request).
@@ -101,6 +101,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-18  7.1  engine proof: `EngineProof` (data iosMain mediaservice/engine, not wired in) + `LIMUSIC_SELFTEST_ENGINE_PROOF` PASS in the simulator and on the iPhone: real length (−48 ms vs dur), fragment-aligned head (256 KB → 2 fragments) opens and plays, 3 splices join exactly (some packets decode differently on every read, AAC noise substitution, so compared against a second straight read; docs/audio-engine.md), heard position ±8 ms, pause/seek/end OK, iPhone start: head 94 ms, first render 103 ms; WEB_REMIX and VISIONOS layouts identical, TVHTML5 not reachable; data/composeApp iOS compile, assembleDebug OK, data host tests 43/43, composeApp 75/76 (AppearanceTest pre-existing)
 2026-12-18  7.0  decisions: hide EQ/crossfade/pitch rows under Standard (7.5); skip 7.13 (skip silence) for now
 2026-12-18  7.0  phase 7 designed (docs only): `docs/audio-engine.md` picks AVAudioEngine on local files filled fragment by fragment (a Mac probe on downloaded itag 140 files: AVAudioFile reads the real length, opens fragment-aligned prefixes, splices bit-exact); tasks 7.1–7.15 above
 2026-12-17  housekeeping  phase 6 (native iOS look) abandoned, `native-ui` branch deleted (nothing kept); phases 0–5 moved to docs/ios-history.md; phase 7 (audio engine) is the next possible phase
@@ -110,4 +111,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-16  5.4c2  iOS background downloads: composeApp iosMain DownloadsInBackground (continued processing task `<bundle id>.downloads` submitted from the front, progress and "x of y" via updateTitle; else UIKit beginBackgroundTask on leaving; expiry holds the queue via BackgroundDownloads.setSuspended, let go when back), finish notification from IosDownloadHandler.batchEnded (done/failed counts, failed titles; 3 new plurals), permission asked at first download in front; DownloadBackgroundSelfTest + DownloadBackgroundUITests (taps Allow, presses Home) PASS in the simulator (UIKit path, notification delivered); data/composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing)
 2026-12-16  5.4c1  iOS network: `watchConnectivity()` in core/common iosMain (NWPathMonitor → Connectivity, NetworkCost.expensive), started in startLimusic; IosDownloadHandler waits offline and on an expensive network with Wi-Fi only (stops in-flight, keeps .part, DownloadQueue.offline/waitingForWifi), keeps a network failure's .part and retries it on Connectivity.reconnects; download self-test extended (Wi-Fi hold, offline cut mid-download, resume) PASS in the simulator; common/data/composeApp iOS compile, common+data host tests, assembleDebug OK
 2026-12-16  5.4b  iOS offline playback: streamRepositoryResolver returns the download's file URL first (skipped on retry), AvPlayerAdapter takes the length from `<id>.dur` (written at finish from the URL's `dur`; AV says 563 s for 281.6 s); IosDownloadHandler saves the cover (Coil singleton disk cache, coil added to :data iosMain) and lyrics (Android's saveLyrics) after each download; download self-test extended (plays the file, real length, ends at real end, cover, lyrics) PASS in the simulator; data+composeApp iOS compile, data host tests, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing)
-2026-12-15  4.10  no playback in LiveContainer: visitor id refused by VISIONOS (400 FAILED_PRECONDITION, ~1 in 20 fresh ids) and kept for good; replaced once on that answer and saved (onVisitorDataRenewed); sim check with the phone's id: replaced, plays; scraper+data host tests, iOS compile, assembleDebug OK

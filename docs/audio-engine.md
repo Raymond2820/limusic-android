@@ -32,9 +32,27 @@ I ran this on two songs the simulator had downloaded (itag 140), with a throwawa
 | File layout | Fragmented MP4: `ftyp`, `moov`, `sidx`, then 29 × (`moof` + `mdat`) of ≈10 s / ≈160 KB each |
 | File cut at an arbitrary byte (1 MiB) | Open fails (`2003334207`); at 2 MiB it opens but errors reading the torn fragment |
 | File cut **on a fragment boundary** (163 KB, 487 KB) | Opens; length is exactly the fragments present (9.94 s, 29.91 s); decodes cleanly |
-| Partial file read to its end, then the full file from that frame | **Bit-exact** against one straight decode (max diff 0.0) |
+| Partial file read to its end, then the full file from that frame | **Bit-exact** against one straight decode (max diff 0.0); on iOS exact up to the decoder's own per-read noise (see below) |
 
 So a song can start after ≈160–260 KB, not ≈4.5 MB, and the switch from the partial file to the grown one is seamless.
+
+### Rechecked on iOS (7.1, 2026-12-18): simulator and iPhone 15 Pro Max
+
+`EngineProof` (core/data iosMain `mediaservice/engine/EngineProof.kt`, run by `LIMUSIC_SELFTEST_ENGINE_PROOF`) PASS on both. dQw4w9WgXcQ streamed, plus a finished file (kJQP7kiw5Fk's download in the simulator; the iPhone's Debug install has no downloads, so the completed stream file stood in):
+
+| Check | iOS result |
+|---|---|
+| Real length | 213 041 ms against `dur` 213 089 (−48 ms priming), 281 517 against 281 565: same as the Mac |
+| Fragment-aligned opens | Head 256 KB → 163 102 B aligned (2 fragments, 9.94 s), then 5, 12, 22 fragments; every prefix opens (iPhone: head 6 ms, later prefixes ≤ 1 ms) |
+| Splice | Prefix to its end + the grown file from that frame: the join itself is exact, and the prefix's tail is identical. **Not bit-exact everywhere, unlike the Mac:** a few packets (2–4 per second, −41 to −64 dB under the signal) decode differently *on every read*, even two straight reads of the same frames. That fits AAC noise substitution (random noise by design). The splice differs from a straight read only in those packets, so it is as exact as decoding gets. kJQP7kiw5Fk and dQw4w9WgXcQ at 60 s have none. |
+| Heard position | Render position against the wall clock: +5 to +8 ms over 2–3 s, before and after a seek, both sources |
+| Play / pause / resume / seek 60 s / seek to end − 5 s | All as expected; the end (`.dataPlayedBack`) comes 5.17 s after the seek (output latency included) |
+| Latency components (speaker) | iPhone: player node 108 ms, output node 15 ms, session output 15 ms, I/O buffer 21 ms. Simulator: 92 / 0 / 0 / 10 ms. For 7.7. |
+| Start (Wi-Fi) | iPhone: resolve 2142 ms, head 94 ms, open 6 ms, first render 103 ms after play; whole 3.4 MB file 286 ms. Simulator: resolve 4835, head 209, first render 58 ms |
+| Client layouts | WEB_REMIX · PoToken and VISIONOS 0.1: identical itag 140 layout (`ftyp` 24 B, `moov` 699 B, `sidx` 296 B with 22 refs of 9.7 s / 153 KB, then `moof`+`mdat`). TVHTML5_SIMPLY isn't reachable from the self-test: the chain asks it only when VISIONOS gives nothing. |
+| Interop (R9) | `scheduleSegment(…, completionCallbackType:)`, `playerTimeForNodeTime`, `AVAudioPCMBuffer`/`readIntoBuffer`, `AVAudioUnitEQ` bands, `AVAudioUnitTimePitch`: all usable from Kotlin/Native |
+
+How the proof writes the file: bytes are held in memory and appended to the `.part` only up to the end of the last whole `mdat`, so the file on disk is always openable (no torn tail). 7.3's `ProgressiveFetch` can do the same.
 
 ### Why not B (keep AVPlayer, add an MTAudioProcessingTap, two AVPlayers for crossfade)
 
@@ -287,4 +305,4 @@ Not touched: `MediaServiceHandlerImpl`, `MediaPlayerInterface`, `DataStoreManage
 
 Filled in by 7.2 (baselines, bare engine) and 7.14 (final). Each line: date, build, scenario, the numbers, and the command used.
 
-- (none yet)
+- 2026-12-18, Debug, iPhone 15 Pro Max, Wi-Fi, 7.1 proof (not a baseline): resolve 2142 ms, head 256 KB 94 ms, open 6 ms, first render 103 ms; whole file 286 ms. `LIMUSIC_SELFTEST_ENGINE_PROOF=1` via devicectl.
