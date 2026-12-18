@@ -306,3 +306,4 @@ Not touched: `MediaServiceHandlerImpl`, `MediaPlayerInterface`, `DataStoreManage
 Filled in by 7.2 (baselines, bare engine) and 7.14 (final). Each line: date, build, scenario, the numbers, and the command used.
 
 - 2026-12-18, Debug, iPhone 15 Pro Max, Wi-Fi, 7.1 proof (not a baseline): resolve 2142 ms, head 256 KB 94 ms, open 6 ms, first render 103 ms; whole file 286 ms. `LIMUSIC_SELFTEST_ENGINE_PROOF=1` via devicectl.
+- 2026-12-18, Debug, simulator, Wi-Fi, 7.2a tooling smoke run (not a baseline): start, 2 songs each after the warm-up: Standard 974 / 1152 ms, proof 505 / 773 ms (proof: resolve ~375 ms, head ~80 ms, open 1–2 ms, engine ~9 ms, first render ~45 ms). `LIMUSIC_SELFTEST_ENGINE_START=both:2`.

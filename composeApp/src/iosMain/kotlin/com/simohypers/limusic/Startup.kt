@@ -58,4 +58,5 @@ fun startLimusic() {
     maybeSelfTestDownloadBackground()
     maybeSelfTestDownloadTwins()
     maybeSelfTestEngineProof()
+    maybeSelfTestBaseline()
 }

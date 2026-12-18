@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -67,6 +68,7 @@ import platform.darwin.dispatch_get_main_queue
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 private const val TAG = "EngineProof"
@@ -81,13 +83,19 @@ private val CHUNK_PLAN = longArrayOf(512 * 1024L, 1024 * 1024L, 4 * 1024 * 1024L
  * seek 60 s, seek to end − 5 s and its own end. It logs AVAudioFile's length against the URL's `dur`,
  * each splice frame, the heard position against the expected one, the fetch times, a bit-exact check
  * of every splice, and the box layout of the URL from each client the chain hands out.
- * Not used by the app: the composeApp self-test `LIMUSIC_SELFTEST_ENGINE_PROOF` runs it.
+ * Not used by the app: the composeApp self-tests run it (`LIMUSIC_SELFTEST_ENGINE_PROOF`; for 7.2's baselines
+ * [start] and [steady] through `LIMUSIC_SELFTEST_ENGINE_START` and `LIMUSIC_SELFTEST_STEADY`).
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 class EngineProof(
     private val streams: StreamRepository,
     private val dataStoreManager: DataStoreManager,
 ) {
+    companion object {
+        /** Whether [videoId] has a finished download (the Standard player would play the file, not a stream). */
+        fun isDownloaded(videoId: String) = DownloadFiles.finishedFile(videoId) != null
+    }
+
     private val fs = FileSystem.SYSTEM
     private val failures = mutableListOf<String>()
     private val http =
@@ -152,6 +160,91 @@ class EngineProof(
         return failures.isEmpty()
     }
 
+    /**
+     * 7.2: one cold start the way the engine will make it: resolve, the 256 KB head, open, engine, play
+     * until the first frame renders (polled every 5 ms). Logs `Engine proof: start <id>: ...` with each
+     * step and returns the total in ms, or null when a step fails. Call [close] after the last one.
+     */
+    suspend fun start(id: String): Long? {
+        activateSession()
+        val mark = TimeSource.Monotonic.markNow()
+        val url =
+            withTimeoutOrNull(60_000) {
+                streams.getStream(dataStoreManager, id, isDownloading = false, isVideo = false).lastOrNull()
+            }?.let { withoutRangeParam(it) } ?: return null.also { log("start $id: no URL") }
+        val resolveMs = mark.elapsedNow().inWholeMilliseconds
+        val growing = Growing(dir / "$id.part")
+        val head = fetch(url, 0, HEAD_BYTES - 1) ?: return null.also { log("start $id: head refused") }
+        val headMs = mark.elapsedNow().inWholeMilliseconds - resolveMs
+        growing.add(head.first, head.second)
+        val file = open(growing.path) ?: return null.also { log("start $id: the head doesn't open (${growing.written} B aligned)") }
+        val openMs = mark.elapsedNow().inWholeMilliseconds - resolveMs - headMs
+        val deck = Deck(file.processingFormat)
+        deck.source(file, complete = growing.complete)
+        val engineMs = mark.elapsedNow().inWholeMilliseconds - resolveMs - headMs - openMs
+        deck.play()
+        val rendered =
+            withTimeoutOrNull(10_000) {
+                while (deck.positionFrames() <= 0) delay(5)
+                true
+            } == true
+        val totalMs = mark.elapsedNow().inWholeMilliseconds
+        deck.release()
+        fs.delete(growing.path, mustExist = false)
+        log(
+            "start $id via ${streams.getExtractSource(id, url)}: resolve $resolveMs ms, head $headMs ms (${head.first.size / 1024} KB), " +
+                "open $openMs ms, engine $engineMs ms, first render ${deck.firstRenderMs} ms; total ${if (rendered) "$totalMs ms" else "none in 10 s"}",
+        )
+        return totalMs.takeIf { rendered }
+    }
+
+    /**
+     * 7.2's P1 for the bare graph: streams [id] (the head, then the rest by the chunk plan, spliced in)
+     * and plays it straight through, from the top again at its end, for [seconds]. Nothing else runs
+     * but one check a second, so a time profile sees the engine's own cost. Call [close] afterwards.
+     */
+    suspend fun steady(
+        id: String,
+        seconds: Long,
+    ) {
+        activateSession()
+        val url =
+            withTimeoutOrNull(60_000) {
+                streams.getStream(dataStoreManager, id, isDownloading = false, isVideo = false).lastOrNull()
+            }?.let { withoutRangeParam(it) } ?: return log("steady $id: no URL")
+        val growing = Growing(dir / "$id.part")
+        val head = fetch(url, 0, HEAD_BYTES - 1) ?: return log("steady $id: head refused")
+        growing.add(head.first, head.second)
+        val file = open(growing.path) ?: return log("steady $id: the head doesn't open")
+        val deck = Deck(file.processingFormat)
+        deck.source(file, complete = growing.complete)
+        deck.play()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        scope.launch { if (fetchRest("steady", url, growing, deck)) log("steady: whole file fetched, ${growing.written / 1024} KB") }
+        log("steady $id via ${streams.getExtractSource(id, url)}, itag ${param(url, "itag")}: playing for $seconds s")
+        val end = TimeSource.Monotonic.markNow() + seconds.seconds
+        var restarts = 0
+        while (end.hasNotPassedNow()) {
+            delay(1_000)
+            if (deck.ended) {
+                deck.seek(0)
+                log("steady: from the top (${++restarts})")
+            }
+        }
+        log("steady: done after $seconds s at ${deck.positionMs()} ms, $restarts restarts, ran dry ${deck.ranDry}×; ${deck.latencies()}")
+        scope.cancel()
+        deck.release()
+        call("setActive(false)") { AVAudioSession.sharedInstance().setActive(false, it) }
+    }
+
+    fun close() = http.close()
+
+    private fun activateSession() {
+        val session = AVAudioSession.sharedInstance()
+        call("setCategory") { session.setCategory(AVAudioSessionCategoryPlayback, AVAudioSessionModeDefault, 0u, it) }
+        call("setActive") { session.setActive(true, it) }
+    }
+
     // (a) A file that is all there: one segment, no network.
     private suspend fun fileCase(
         label: String,
@@ -212,26 +305,7 @@ class EngineProof(
         var restMs = -1L
         val fetcher: Job =
             scope.launch {
-                var step = 0
-                while (!growing.complete) {
-                    val size = CHUNK_PLAN[min(step++, CHUNK_PLAN.size - 1)]
-                    val start = growing.fetched
-                    val end = growing.total?.let { min(start + size, it) - 1 } ?: (start + size - 1)
-                    val got = withContext(Dispatchers.IO) { fetch(url, start, end) } ?: run {
-                        expect(false, "(b) chunk at $start answers 206")
-                        return@launch
-                    }
-                    val before = growing.written
-                    growing.add(got.first, got.second)
-                    if (growing.written == before) continue
-                    val file = open(growing.path) ?: run {
-                        expect(false, "(b) AVAudioFile opens the prefix of ${growing.written} B")
-                        return@launch
-                    }
-                    log("(b) splice: prefix ${growing.written / 1024} KB, ${growing.fragments} fragments, ${file.length} frames (${ms(file)} ms)")
-                    prefixes += file
-                    deck.source(file, complete = growing.complete)
-                }
+                if (!fetchRest("(b)", url, growing, deck) { prefixes += it }) return@launch
                 restMs = restMark.elapsedNow().inWholeMilliseconds
                 log("(b) whole file in ${restMs + headMs} ms (head $headMs ms, rest $restMs ms), ${growing.written / 1024} KB")
             }
@@ -247,6 +321,37 @@ class EngineProof(
         expect(full.length == prefixes.last().length, "(b) the last prefix is the whole song (${prefixes.last().length} = ${full.length} frames)")
         checkSplices(prefixes.dropLast(1), full)
         return growing.path to durMs
+    }
+
+    /** Fetches the rest of [growing] by the chunk plan, handing each new fragment-aligned prefix to [deck]. */
+    private suspend fun fetchRest(
+        tag: String,
+        url: String,
+        growing: Growing,
+        deck: Deck,
+        onPrefix: (AVAudioFile) -> Unit = {},
+    ): Boolean {
+        var step = 0
+        while (!growing.complete) {
+            val size = CHUNK_PLAN[min(step++, CHUNK_PLAN.size - 1)]
+            val start = growing.fetched
+            val end = growing.total?.let { min(start + size, it) - 1 } ?: (start + size - 1)
+            val got = withContext(Dispatchers.IO) { fetch(url, start, end) } ?: run {
+                expect(false, "$tag chunk at $start answers 206")
+                return false
+            }
+            val before = growing.written
+            growing.add(got.first, got.second)
+            if (growing.written == before) continue
+            val file = open(growing.path) ?: run {
+                expect(false, "$tag AVAudioFile opens the prefix of ${growing.written} B")
+                return false
+            }
+            log("$tag splice: prefix ${growing.written / 1024} KB, ${growing.fragments} fragments, ${file.length} frames (${ms(file)} ms)")
+            onPrefix(file)
+            deck.source(file, complete = growing.complete)
+        }
+        return true
     }
 
     /** Play, pause/resume, seek 60 s, seek to end − 5 s, end. [complete] says when the end is there. */

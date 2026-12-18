@@ -58,7 +58,7 @@ internal fun maybeSelfTestQueue() {
                 true
             } ?: false
 
-        val tracks = VIDEO_IDS.mapIndexed { i, id -> track(id, "Self-test ${i + 1}") }
+        val tracks = VIDEO_IDS.mapIndexed { i, id -> selfTestTrack(id, "Self-test ${i + 1}") }
         handler.setQueueData(
             QueueData.Data(
                 listTracks = ArrayList(tracks),
@@ -104,7 +104,7 @@ internal fun maybeSelfTestQueue() {
     }
 }
 
-private fun track(
+internal fun selfTestTrack(
     videoId: String,
     title: String,
 ) = Track(
