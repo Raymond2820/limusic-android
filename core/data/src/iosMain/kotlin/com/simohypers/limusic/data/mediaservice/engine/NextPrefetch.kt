@@ -1,8 +1,10 @@
 package com.simohypers.limusic.data.mediaservice.engine
 
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
+import com.simohypers.limusic.data.download.DownloadFiles
 import com.simohypers.limusic.data.mediaservice.StreamUrlResolver
 import com.simohypers.limusic.data.mediaservice.queryParam
+import com.simohypers.limusic.data.mediaservice.urlDuration
 import com.simohypers.limusic.domain.data.player.GenericMediaItem
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.CancellationException
@@ -11,6 +13,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import platform.Foundation.NSURL
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
@@ -41,6 +44,7 @@ internal class NextPrefetch(
     private var resolvedAt = TimeSource.Monotonic.markNow()
     private var headJob: Job? = null
     private var headFetch: ProgressiveFetch? = null
+    private var headProgress: ProgressiveFetch.Progress? = null
     private var headConsumed = false
 
     /** The next song's id once its URL (or its cached file) is known, for self-tests. */
@@ -95,6 +99,33 @@ internal class NextPrefetch(
         return handed
     }
 
+    /** The next song's frames on disk, for a gapless join (7.8b); [bytes] is what a `.part` must hold to open. */
+    class Ready(
+        val id: String,
+        val path: String,
+        val complete: Boolean,
+        val bytes: Long,
+        val lengthMs: Long,
+        val origin: String,
+    )
+
+    /**
+     * What of the next song opens now: its engine cache file, its download, or the head in its `.part` (fetched and
+     * settled). Null before it is resolved, for HLS, and while the head is missing or in flight.
+     */
+    fun ready(): Ready? {
+        val nextId = id ?: return null
+        if (resolvedId != nextId) return null
+        cache.finishedFile(nextId)?.let { return Ready(nextId, it.toString(), true, 0, cache.lengthMs(nextId), "engine cache") }
+        val found = url ?: return null
+        if (found.startsWith("file:")) {
+            val path = NSURL.URLWithString(found)?.path ?: return null
+            return Ready(nextId, path, true, 0, DownloadFiles.lengthMsOf(path), "downloaded file")
+        }
+        val p = headProgress?.takeIf { headId == nextId && !it.complete && it.playableBytes > 0 } ?: return null
+        return Ready(nextId, cache.part(nextId).toString(), false, p.playableBytes, urlDuration(found), "head")
+    }
+
     /** Stops what was started for the next song and forgets it. */
     fun drop() {
         val dropped = id
@@ -112,6 +143,7 @@ internal class NextPrefetch(
         url = null
         headJob = null
         headFetch = null
+        headProgress = null
         headConsumed = false
         resolvedId = null
         headId = null
@@ -171,6 +203,7 @@ internal class NextPrefetch(
                             resolver.resolve(next, true)?.also { if (id == nextId) url = it } ?: error("no stream for $nextId on renew")
                         }
                     if (id != nextId) return@launch
+                    headProgress = p
                     if (p.playableBytes > 0) headId = nextId
                     Logger.i(
                         TAG,

@@ -62,4 +62,5 @@ fun startLimusic() {
     maybeSelfTestStreamDeck()
     maybeSelfTestEngineSession()
     maybeSelfTestEnginePrefetch()
+    maybeSelfTestEngineGapless()
 }

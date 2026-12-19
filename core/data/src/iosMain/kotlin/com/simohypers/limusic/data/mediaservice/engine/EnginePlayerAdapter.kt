@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.AVAudioFile
 import platform.AVFAudio.AVAudioSession
@@ -70,7 +71,13 @@ private const val TAG = "Engine"
  * Prefetch (7.8a): [NextPrefetch] resolves the next song and fetches its head while this one plays, so it starts from
  * disk; the network bytes of each song are logged when it leaves the deck (`bytes <id>: …`, P8).
  *
- * No EQ, pitch, crossfade or gapless join yet.
+ * Gapless (7.8b): once the current song is all on disk, the next one's frames already on disk (its prefetched head,
+ * engine cache file or download) are scheduled on the same deck after its last frame ([syncGapless]); the song
+ * changes (`onMediaItemTransition(AUTO)`) when that last frame has been played back, and the next one's fetch goes
+ * on from its head as in any load ([onDeckJoined]). A next that changes, a seek, a skip or a new queue before then
+ * drops what was queued; a seek re-queues it. Otherwise (no head in time, another format) the next loads cold.
+ *
+ * No EQ, pitch or crossfade yet.
  */
 @OptIn(ExperimentalForeignApi::class)
 class EnginePlayerAdapter(
@@ -89,7 +96,7 @@ class EnginePlayerAdapter(
     private val fetcher = RangeFetcher(http, TAG)
     private val cache = EngineCache.shared
     private val graph = AudioGraph { rebuilt -> onEngineReset(rebuilt) }
-    private val deck = Deck(graph) { onDeckChange() }
+    private val deck = Deck(graph, onChange = { onDeckChange() }, onJoin = { onDeckJoined(it) })
     private val stream = StreamDeck { onStreamChange() }
     private val prefetch = NextPrefetch(resolver, fetcher, cache, scope)
 
@@ -140,6 +147,15 @@ class EnginePlayerAdapter(
     // Network bytes of the loaded song from earlier sources (a retry) and its prefetched head, for the per-song log.
     private var songBytes = 0L
     private var songHead: ProgressiveFetch? = null
+
+    // Gapless: the next song queued on the deck, the open of its file in flight, a next refused (another format).
+    private var gaplessFor: String? = null
+    private var gaplessReady: NextPrefetch.Ready? = null
+    private var gaplessJob: Job? = null
+    private var gaplessJobFor: String? = null
+    private var gaplessRefused: String? = null
+    // The loaded song was joined on gaplessly from this (head, engine cache, downloaded file): no resolve, no open.
+    private var joinedOrigin: String? = null
 
     private var lastState = PlayerConstants.STATE_IDLE
     private var lastPlaying = false
@@ -384,6 +400,7 @@ class EnginePlayerAdapter(
             if (field == value) return
             field = value
             queue.repeatMode = value
+            syncGapless()
             listeners.forEach { it.onRepeatModeChanged(value) }
         }
 
@@ -472,16 +489,35 @@ class EnginePlayerAdapter(
     val prefetchResolvedId: String? get() = prefetch.resolvedId
     val prefetchHeadId: String? get() = prefetch.headId
 
-    /** The last start of a song, as the `engine start` line logs it (self-tests). */
+    /** The last start of a song, as the `engine start` line logs it (self-tests); [gapless] when it was joined on. */
     class StartInfo(
         val mediaId: String,
         val resolveMs: Long,
         val firstFileMs: Long,
         val firstFileKb: Long,
         val origin: String,
+        val gapless: Boolean = false,
     )
 
     var lastStart: StartInfo? = null
+        private set
+
+    /** The next song's id while it is queued on the deck after the current one (self-tests). */
+    val gaplessQueuedId: String? get() = gaplessFor?.takeIf { deck.hasQueued }
+
+    /** Times the deck's node was stopped: unchanged across a gapless join (self-tests). */
+    val deckStops: Int get() = deck.stops
+
+    /** The last gapless join: the song that ended, the one joined on, and the frame the first ended on (self-tests). */
+    class JoinInfo(
+        val fromId: String,
+        val toId: String,
+        val endFrame: Long,
+        val endMs: Long,
+        val origin: String,
+    )
+
+    var lastJoin: JoinInfo? = null
         private set
 
     /** What iOS does around the engine, for self-tests (`EngineSessionSelfTest`); posted as iOS posts them. */
@@ -614,6 +650,7 @@ class EnginePlayerAdapter(
         startLogged = true
         songBytes = 0
         songHead = null
+        forgetGapless()
         deck.clear()
         stream.clear()
         onStream = false
@@ -622,15 +659,25 @@ class EnginePlayerAdapter(
 
     /**
      * Finds the current entry's frames and feeds them to the deck: the engine cache's whole file without asking
-     * anything, else the resolver's answer (a download, or a stream to fetch). [retry] skips both caches.
+     * anything, else the resolver's answer (a download, or a stream to fetch). [retry] skips both caches. [joined]:
+     * the song is already playing on the deck (a gapless join): the deck is kept and its file grows from the source.
      */
-    private fun load(retry: Boolean = false) {
+    private fun load(
+        retry: Boolean = false,
+        joined: NextPrefetch.Ready? = null,
+    ) {
         val item = currentMediaItem ?: return
         val videoId = item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
         loadJob?.cancel()
-        deck.clear()
-        stream.clear()
-        onStream = false
+        if (joined == null) {
+            deck.clear()
+            stream.clear()
+            onStream = false
+        } else {
+            retried = false
+            pendingSeekMs = 0
+        }
+        forgetGapless()
         if (loadedItem?.mediaId != item.mediaId) {
             songBytes = 0
             songHead = null
@@ -643,10 +690,12 @@ class EnginePlayerAdapter(
         source = null
         failed = false
         ended = false
-        lengthMs = 0
+        lengthMs = joined?.lengthMs ?: 0
         startMark = TimeSource.Monotonic.markNow()
-        resolveMs = -1
-        firstFileMs = -1
+        resolveMs = if (joined != null) 0 else -1
+        firstFileMs = if (joined != null) 0 else -1
+        if (joined != null) firstFileKb = joined.bytes / 1024
+        joinedOrigin = joined?.let { "queued ${it.origin}" }
         startFrameMs = pendingSeekMs
         startLogged = false
         trimCache()
@@ -678,11 +727,13 @@ class EnginePlayerAdapter(
                 }
                 val src = (picked as Picked.Source).source
                 source = src
-                lengthMs = src.lengthMs
+                // A joined song keeps the length it was queued with when the source has none.
+                if (src.lengthMs > 0 || joined == null) lengthMs = src.lengthMs
                 val head = if (src is TrackSource.Stream) cache.sizeOf(cache.part(videoId)) else 0
                 Logger.i(
                     TAG,
-                    "loading ${item.mediaId}${if (retry) " (retry)" else ""}, ${src.origin}, dur $lengthMs ms, resolve $resolveMs ms" +
+                    "loading ${item.mediaId}${if (retry) " (retry)" else ""}${if (joined != null) " (joined, gapless)" else ""}, " +
+                        "${src.origin}, dur $lengthMs ms, resolve $resolveMs ms" +
                         if (head > 0) ", ${head / 1024} KB on disk" else "",
                 )
                 try {
@@ -824,6 +875,115 @@ class EnginePlayerAdapter(
         poll()
     }
 
+    /**
+     * Gapless (7.8b): once the current song is all on disk and scheduled, opens what of the next is on disk (the
+     * prefetch's [NextPrefetch.ready]) and queues it on the deck; drops what was queued when the next is no longer
+     * that song (queue edit, shuffle, repeat-one, a new song loaded). A seek drops it too (the node restarts), and the
+     * next poll queues it again. Crossfade (7.11), when on, will take the place of this.
+     */
+    private fun syncGapless() {
+        val loaded = loadedItem
+        val next = if (onStream || loaded == null || loaded.mediaId != queue.current?.mediaId || failed) null else nextItem()
+        val nextId = next?.mediaId?.removePrefix(MERGING_DATA_TYPE.VIDEO)
+        if (gaplessFor != null && (gaplessFor != nextId || !deck.hasQueued)) {
+            // Cleared first: dropping may end the song (it was past its last frame), which loads the next from here.
+            gaplessFor = null
+            gaplessReady = null
+            deck.dropQueued()
+        }
+        if (gaplessJob != null && gaplessJobFor != nextId) {
+            gaplessJob?.cancel()
+            gaplessJob = null
+        }
+        if (nextId == null || gaplessFor != null || gaplessJob != null || nextId == gaplessRefused) return
+        if (!deck.complete || deck.ended || deck.dry || deck.hasQueued) return
+        val ready = prefetch.ready()?.takeIf { it.id == nextId } ?: return
+        gaplessJobFor = nextId
+        gaplessJob =
+            scope.launch {
+                val file = withContext(Dispatchers.IO) { openReady(ready) }
+                gaplessJob = null
+                if (file == null) {
+                    gaplessRefused = nextId
+                    Logger.w(TAG, "gapless: $nextId (${ready.origin}) would not open, it loads when this song ends")
+                    return@launch
+                }
+                val stillNext = loadedItem?.mediaId == loaded?.mediaId && nextItem()?.mediaId == next.mediaId
+                if (!stillNext) return@launch
+                if (!deck.plays(file.processingFormat)) {
+                    gaplessRefused = nextId
+                    Logger.i(
+                        TAG,
+                        "gapless: $nextId is ${deck.formatDescription(file.processingFormat)}, the deck ${deck.formatDescription()}: " +
+                            "it loads when this song ends",
+                    )
+                    return@launch
+                }
+                // False when the deck moved on meanwhile (a seek, the end): the next poll tries again.
+                if (deck.queueNext(file, ready.complete)) {
+                    gaplessFor = nextId
+                    gaplessReady = ready
+                    Logger.i(TAG, "gapless: $nextId queued after ${loaded?.mediaId} (${ready.origin}, dur ${ready.lengthMs} ms)")
+                }
+            }
+    }
+
+    /** The next song's file as [NextPrefetch.ready] describes it; a `.part` only when it holds exactly the head. */
+    private fun openReady(ready: NextPrefetch.Ready): AVAudioFile? {
+        if (ready.complete) return openAudioFile(ready.path)
+        val part = cache.part(ready.id)
+        if (cache.sizeOf(part) != ready.bytes) return null
+        return openAudioFile(ready.path)?.takeIf { cache.sizeOf(part) == ready.bytes }
+    }
+
+    private fun forgetGapless() {
+        gaplessJob?.cancel()
+        gaplessJob = null
+        gaplessJobFor = null
+        gaplessFor = null
+        gaplessReady = null
+        gaplessRefused = null
+    }
+
+    /**
+     * The deck has played back the last frame of the loaded song and is playing the queued one: that one becomes
+     * current here as in an auto-advance, without touching the deck, and its source takes over its file. Should the
+     * next no longer be the queued song (every change drops it, so this is a safeguard), the deck is cut and the
+     * song that should come loads as usual.
+     */
+    private fun onDeckJoined(endFrame: Long) {
+        val joinedId = gaplessFor
+        val ready = gaplessReady
+        val endMs = deck.msFor(endFrame)
+        val from = loadedItem
+        val nextIndex = if (repeatMode == PlayerConstants.REPEAT_MODE_ONE) null else queue.next()
+        val nextItem = nextIndex?.let(queue.items::getOrNull)
+        Logger.i(TAG, "ended ${from?.mediaId} at $endMs ms (gapless join into $joinedId)")
+        retireLoadedSong(endMs)
+        if (from == null || ready == null || nextIndex == null || nextItem == null ||
+            nextItem.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO) != joinedId
+        ) {
+            Logger.w(TAG, "gapless: joined $joinedId but the next is ${nextItem?.mediaId}, cut")
+            if (repeatMode == PlayerConstants.REPEAT_MODE_ONE) {
+                moveTo(queue.index, 0, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_REPEAT, force = true)
+            } else if (nextIndex != null) {
+                moveTo(nextIndex, 0, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO, force = true)
+            } else {
+                // The queue's end: as onItemEnded, with nothing loaded, so that play loads the current song again.
+                unload()
+                ended = true
+                scheduleEngineIdle()
+                poll()
+            }
+            return
+        }
+        lastJoin = JoinInfo(from.mediaId, nextItem.mediaId, endFrame, endMs, ready.origin)
+        queue.index = nextIndex
+        load(joined = ready)
+        listeners.forEach { it.onMediaItemTransition(nextItem, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO) }
+        poll()
+    }
+
     private fun onItemEnded(why: String) {
         if (ended) return
         Logger.i(TAG, "ended ${loadedItem?.mediaId} at $currentPosition ms ($why)")
@@ -878,6 +1038,7 @@ class EnginePlayerAdapter(
 
     private fun poll() {
         if (onStream) stream.failure?.let { return onStreamFailed(it) }
+        syncGapless()
         val state = computeState()
         if (state != lastState) {
             lastState = state
@@ -903,12 +1064,14 @@ class EnginePlayerAdapter(
             startLogged = true
             // Only a buffer the engine rendered counts for the launch canary, not the stream deck's AVPlayer.
             if (!onStream) AudioEngineChoice.engineRendered()
-            val origin = source?.origin ?: if (onStream) "stream deck" else "none"
-            lastStart = StartInfo(loadedItem?.mediaId.orEmpty(), resolveMs, firstFileMs, firstFileKb, origin)
+            // A joined song is playing before its source is picked: its start is the join, from what was queued.
+            val origin = joinedOrigin ?: source?.origin ?: if (onStream) "stream deck" else "none"
+            val gapless = joinedOrigin != null
+            lastStart = StartInfo(loadedItem?.mediaId.orEmpty(), resolveMs, firstFileMs, firstFileKb, origin, gapless)
             Logger.i(
                 TAG,
                 "engine start ${loadedItem?.mediaId}: resolve $resolveMs ms, first file $firstFileMs ms ($firstFileKb KB), " +
-                    "first render ≤ ${startMark.elapsedNow().inWholeMilliseconds} ms, ${source?.origin ?: if (onStream) "stream deck" else null}",
+                    "first render ≤ ${startMark.elapsedNow().inWholeMilliseconds} ms, $origin" + if (gapless) ", gapless join" else "",
             )
         }
     }
@@ -919,15 +1082,23 @@ class EnginePlayerAdapter(
         return queue.next()?.let(queue.items::getOrNull)?.takeIf { it.mediaId != loadedItem?.mediaId }
     }
 
+    /** A song that ended in a gapless join: its bytes logged (played to [endMs]), and nothing of it counted again. */
+    private fun retireLoadedSong(endMs: Long) {
+        logSongBytes(endMs)
+        source = null
+        songBytes = 0
+        songHead = null
+    }
+
     /** The per-song network log line (P8), as the song leaves the deck. HLS on the stream deck is AVPlayer's to count. */
-    private fun logSongBytes() {
+    private fun logSongBytes(playedMs: Long? = null) {
         val item = loadedItem ?: return
         if (onStream) return
         val src = source
         val head = songHead?.received?.value ?: 0
         if (src == null && songBytes == 0L && head == 0L) return
         val total = songBytes + head + (src?.fetchedBytes ?: 0)
-        val played = if (deck.hasSource) currentPosition else 0
+        val played = playedMs ?: if (deck.hasSource) currentPosition else 0
         Logger.i(
             TAG,
             "bytes ${item.mediaId}: ${total / 1024} KB over the network (head prefetched ${head / 1024} KB), " +
@@ -936,6 +1107,7 @@ class EnginePlayerAdapter(
     }
 
     private fun notifyTimeline() {
+        syncGapless()
         val list = queue.items.toList()
         listeners.forEach { it.onTimelineChanged(list, "TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED") }
     }

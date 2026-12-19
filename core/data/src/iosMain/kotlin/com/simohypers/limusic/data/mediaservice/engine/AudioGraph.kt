@@ -159,11 +159,18 @@ internal class AudioGraph(
  * frame where its data stopped once more arrives, and its position never passes what was scheduled. "Ended" comes
  * from `.dataPlayedBack` on the last frames of the complete file: heard, not just read. Main thread only;
  * completions are moved to main and dropped when they belong to an earlier [generation].
+ *
+ * Gapless (7.8b): [queueNext] schedules the next song's file on the same node straight after the last frame of a
+ * complete song, sample for sample. When this song's last frames have been played back, the queued song becomes
+ * the deck's song in place ([onJoin], with the frame the old one ended on): the node never stops, its player time
+ * goes on, and the new song's frame 0 is where the old song ended. Anything that stops the node (a seek, a reset,
+ * [clear], [dropQueued]) drops the queued song; the node can't unschedule one segment.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class Deck(
     private val graph: AudioGraph,
     private val onChange: () -> Unit,
+    private val onJoin: (endFrame: Long) -> Unit = {},
 ) {
     /** Source frames per output frame (time-pitch, 7.10): the latency downstream counts in source frames at this rate. */
     var rate: Double = 1.0
@@ -173,11 +180,24 @@ internal class Deck(
     private var file: AVAudioFile? = null
     private var generation = 0
 
-    // The node's player time 0 is this frame of the song.
+    // The node's player time 0 is this frame of the song (negative after a gapless join); the position never reads
+    // before [floor] (the frame started from).
     private var base = 0L
+    private var floor = 0L
     private var scheduledEnd = 0L
     private var lastPosition = 0L
     private var wantPlaying = false
+
+    // The next song, scheduled after this one's last frame; [song] tells the two songs' segments apart.
+    private class Queued(
+        val file: AVAudioFile,
+        val complete: Boolean,
+        /** The node's player time at which its frame 0 plays. */
+        val offset: Long,
+    )
+
+    private var queued: Queued? = null
+    private var song = 0
 
     // Rendered → heard, in seconds of output, read again at most once a second and after every reset.
     private var latency = 0.0
@@ -197,6 +217,17 @@ internal class Deck(
         private set
 
     val hasSource: Boolean get() = file != null
+
+    /** A next song is scheduled after this one. */
+    val hasQueued: Boolean get() = queued != null
+
+    /** Times the node was stopped (a seek, a load, a reset): a gapless join leaves it as it was (self-tests). */
+    val stops: Int get() = generation
+
+    /** The node is connected in [format]: a file in another one can't be queued after this song. */
+    fun plays(format: AVAudioFormat): Boolean = format == this.format
+
+    fun formatDescription(format: AVAudioFormat = this.format): String = "${format.sampleRate.toInt()} Hz, ${format.channelCount} ch"
     val sampleRate: Double get() = format.sampleRate
     val playableFrames: Long get() = file?.length ?: 0L
 
@@ -231,6 +262,36 @@ internal class Deck(
         this.complete = complete
         if (dry) restartAt(scheduledEnd) else scheduleMore()
         onChange()
+    }
+
+    /**
+     * Schedules [file], the next song, straight after this song's last frame. Only when this song is complete and
+     * all scheduled, nothing is queued yet, and [file] has this deck's format (a node plays one format); false
+     * otherwise, and the next song loads as usual when this one ends.
+     */
+    fun queueNext(
+        file: AVAudioFile,
+        complete: Boolean,
+    ): Boolean {
+        val current = this.file ?: return false
+        if (!this.complete || ended || dry || queued != null || scheduledEnd < current.length) return false
+        if (file.processingFormat != format || file.length <= 0) return false
+        val next = Queued(file, complete, offset = scheduledEnd - base)
+        queued = next
+        schedule(file, 0, file.length, song + 1)
+        Logger.i(TAG, "deck: next song queued after frame $scheduledEnd, ${msFor(file.length)} ms${if (complete) " (whole)" else ""}")
+        return true
+    }
+
+    /**
+     * Unschedules the queued song (the next changed): the node restarts on this song at the frame it was rendering,
+     * so nothing heard is played twice.
+     */
+    fun dropQueued() {
+        if (queued == null) return
+        val at = renderedFrame() ?: lastPosition
+        Logger.i(TAG, "deck: queued next song dropped at ${msFor(at)} ms")
+        restartAt(at.coerceIn(0, scheduledEnd))
     }
 
     fun seek(frame: Long) {
@@ -284,6 +345,7 @@ internal class Deck(
         ended = false
         dry = true
         base = 0
+        floor = 0
         scheduledEnd = 0
         lastPosition = 0
     }
@@ -299,8 +361,16 @@ internal class Deck(
         val playerTime = node.playerTimeForNodeTime(nodeTime) ?: return lastPosition
         if (!playerTime.sampleTimeValid || playerTime.sampleTime < 0) return lastPosition
         val behind = (heardLatency() * rate * sampleRate).roundToLong()
-        lastPosition = (base + playerTime.sampleTime - behind).coerceAtMost(scheduledEnd).coerceAtLeast(base)
+        lastPosition = (base + playerTime.sampleTime - behind).coerceAtMost(scheduledEnd).coerceAtLeast(floor)
         return lastPosition
+    }
+
+    /** The frame the node is rendering (ahead of the heard one by the latency), or null when it isn't. */
+    private fun renderedFrame(): Long? {
+        val nodeTime = node.lastRenderTime ?: return null
+        val playerTime = node.playerTimeForNodeTime(nodeTime) ?: return null
+        if (!playerTime.sampleTimeValid || playerTime.sampleTime < 0) return null
+        return base + playerTime.sampleTime
     }
 
     /**
@@ -337,6 +407,7 @@ internal class Deck(
 
     private fun stopNode() {
         generation++
+        queued = null
         node.stop()
     }
 
@@ -347,6 +418,7 @@ internal class Deck(
     ) {
         stopNode()
         base = frame
+        floor = frame
         scheduledEnd = frame
         lastPosition = frame
         ended = false
@@ -366,6 +438,18 @@ internal class Deck(
         val start = scheduledEnd
         val end = file.length
         if (end <= start) return
+        schedule(file, start, end, song)
+        scheduledEnd = end
+        dry = false
+    }
+
+    /** Frames [start] to [end] of [file], after whatever is scheduled; the completion says which [forSong] it was. */
+    private fun schedule(
+        file: AVAudioFile,
+        start: Long,
+        end: Long,
+        forSong: Int,
+    ) {
         val gen = generation
         node.scheduleSegment(
             file,
@@ -374,19 +458,19 @@ internal class Deck(
             atTime = null,
             completionCallbackType = AVAudioPlayerNodeCompletionDataPlayedBack,
         ) { _ ->
-            dispatch_async(dispatch_get_main_queue()) { segmentPlayed(gen, end) }
+            dispatch_async(dispatch_get_main_queue()) { segmentPlayed(gen, forSong, end) }
         }
-        scheduledEnd = end
-        dry = false
     }
 
     private fun segmentPlayed(
         gen: Int,
+        forSong: Int,
         end: Long,
     ) {
-        if (gen != generation || end != scheduledEnd) return
+        if (gen != generation || forSong != song || end != scheduledEnd) return
         val file = file ?: return
         if (complete && end >= file.length) {
+            queued?.let { return join(it, end) }
             ended = true
             Logger.i(TAG, "deck: played to the end, frame $end")
         } else {
@@ -394,6 +478,26 @@ internal class Deck(
             Logger.i(TAG, "deck: ran dry at ${msFor(end)} ms (fetch behind)")
         }
         positionFrames()
+        onChange()
+    }
+
+    /** This song's last frame has been heard: the queued one, already playing on the node, is the deck's song now. */
+    private fun join(
+        next: Queued,
+        endFrame: Long,
+    ) {
+        queued = null
+        song++
+        file = next.file
+        complete = next.complete
+        base = -next.offset
+        floor = 0
+        scheduledEnd = next.file.length
+        lastPosition = 0
+        ended = false
+        dry = false
+        Logger.i(TAG, "deck: gapless join at frame $endFrame (${msFor(endFrame)} ms)")
+        onJoin(endFrame)
         onChange()
     }
 }
