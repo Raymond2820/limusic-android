@@ -8,6 +8,8 @@ import com.simohypers.limusic.data.download.IosDownloadTwins
 import com.simohypers.limusic.data.download.IosDownloadHandler
 import com.simohypers.limusic.data.mediaservice.AvPlayerAdapter
 import com.simohypers.limusic.data.mediaservice.NowPlayingCenter
+import com.simohypers.limusic.data.mediaservice.engine.AudioEngineChoice
+import com.simohypers.limusic.data.mediaservice.engine.EnginePlayerAdapter
 import com.simohypers.limusic.data.mediaservice.streamRepositoryResolver
 import com.simohypers.limusic.domain.mediaservice.handler.DownloadHandler
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
@@ -24,7 +26,7 @@ import org.koin.dsl.module
 
 /**
  * The parts of Android's Media3ServiceModule that shared code injects: the service scope, the player
- * (AVPlayer), the lock screen controls (the session's part), the download handler and the cache repository.
+ * (AVPlayer, or the audio engine), the lock screen controls (the session's part), the download handler and the cache repository.
  */
 actual fun loadMediaService() {
     loadKoinModules(
@@ -32,8 +34,12 @@ actual fun loadMediaService() {
             single<CoroutineScope>(qualifier = named(SERVICE_SCOPE), createdAtStart = true) {
                 CoroutineScope(Dispatchers.Main + SupervisorJob())
             }
-            // MediaServiceHandlerImpl asks Koin for it while Koin starts, on the main thread.
-            single<MediaPlayerInterface> { AvPlayerAdapter(streamRepositoryResolver(get(), get())) }
+            // MediaServiceHandlerImpl asks Koin for it while Koin starts, on the main thread. Advanced: the audio
+            // engine (phase 7, docs/audio-engine.md); picked at launch only.
+            single<MediaPlayerInterface> {
+                val resolver = streamRepositoryResolver(get(), get())
+                if (AudioEngineChoice.advanced()) EnginePlayerAdapter(resolver) else AvPlayerAdapter(resolver)
+            }
             // Lock screen / Control Center; startLimusic() starts it once Koin is up.
             single { NowPlayingCenter(get<MediaPlayerHandler>()) }
             single<DownloadHandler> { IosDownloadHandler(get(), get(), get(), get()) }

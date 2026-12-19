@@ -5,14 +5,14 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 ## Current state
 
-- Phase: phases 0–5 done. Phase 7 (audio engine) on branch `audio-engine`: design in `docs/audio-engine.md`, tasks below; 7.1 proof PASS on simulator and iPhone; 7.2b baselines measured (bare engine passes P1 and start delay); 7.2d: paused player idle (0 frames, 0.75 s/min); 7.3: fetch, fragment walker and engine cache built and unit-tested, not wired in yet.
+- Phase: phases 0–5 done. Phase 7 (audio engine) on branch `audio-engine`: design in `docs/audio-engine.md`, tasks below; 7.1 proof PASS on simulator and iPhone; 7.2b baselines measured (bare engine passes P1 and start delay); 7.2d: paused player idle (0 frames, 0.75 s/min); 7.3: fetch, fragment walker and engine cache; 7.4a: `EnginePlayerAdapter` core plays downloads, cache and streams (`LIMUSIC_ENGINE=advanced` only).
 - Android build: passes (assembleDebug, 2026-12-19)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
 - In progress: none
 
 ## Next up
 
-7.4 `EnginePlayerAdapter` core (data iosMain; simulator self-tests with `LIMUSIC_ENGINE=advanced`). May need splitting: queue + one deck + TrackSource first, then errors/renew and `StreamDeck`.
+7.4b `StreamDeck` (HLS/live on Advanced) and Advanced start times in the `ENGINE_START` self-test (composeApp iosMain BaselineSelfTest).
 
 ## Tasks
 
@@ -34,8 +34,10 @@ Design: `docs/audio-engine.md` (approach A, AVAudioEngine on local files filled 
 
 - [x] 7.3 `RangeFetcher` out of `IosDownloadHandler.fetch` (same behaviour), `Mp4Fragments`, `ProgressiveFetch` (chunk plan) and `EngineCache` (Caches/engine, LRU 100 MB).
   Done when: `:data:iosSimulatorArm64Test` (new iosTest: fragment walk on fixture bytes, chunk plan, LRU) passes; DownloadSelfTest and DownloadTwinSelfTest still PASS in the simulator.
-- [ ] 7.4 `EnginePlayerAdapter` core: `EngineQueue` (copy of AvPlayerAdapter's queue logic), one deck, `TrackSource` (download / cache / growing .part), play/pause/seek/stop, state/loading/playing poll, end at the real end, BUFFERING when running dry, 403/410 renew, retry without the cached file, errors 2004/2005; `StreamDeck` for HLS/live; picked in Loader.ios.kt by `LIMUSIC_ENGINE=advanced` only (no UI yet).
-  Done when: PlayerSelfTest and QueueSelfTest PASS with `LIMUSIC_ENGINE=advanced` and still PASS without it; `ENGINE_START` self-test logs start times.
+- [x] 7.4a `EnginePlayerAdapter` core (split from 7.4): `EngineQueue` (copy of AvPlayerAdapter's queue logic), `AudioGraph` (engine + main mixer only), one `Deck`, `TrackSource` (download / cache / growing .part through `ProgressiveFetch`), play/pause/seek/stop, state/loading/playing poll, end at the real end, BUFFERING when running dry, 403/410 renew (RangeFetcher's `renew`), one retry that skips the cached file, errors 2004/2005; picked in Loader.ios.kt by `LIMUSIC_ENGINE=advanced` only (no UI yet). HLS/live reported as error 2004 until 7.4b.
+  Done when: PlayerSelfTest and QueueSelfTest PASS with `LIMUSIC_ENGINE=advanced` and still PASS without it.
+- [ ] 7.4b `StreamDeck` (AVPlayer for HLS/live, effects off) inside `EnginePlayerAdapter`; `ENGINE_START` self-test gains `advanced` (tap → playing through the handler on the engine) and logs its start times next to Standard's.
+  Done when: an HLS fallback / live item plays on Advanced in the simulator (forced HLS if no live id at hand); `LIMUSIC_SELFTEST_ENGINE_START=both` logs Standard and Advanced medians.
 - [ ] 7.5 The switch: `AudioEngineChoice` (NSUserDefaults `limusic.audioEngine`, env override, launch canary that reverts to Standard after two failed starts); Settings row "Audio engine" (iOS only, restart hint, new strings); composeApp `expect audioFeatures()` with Android actual = today; on iOS Standard hides EQ, crossfade and pitch rows (pitch still hidden on Advanced until 7.10).
   Done when: switching in Settings and relaunching changes the engine (app.log says which); a planted canary reverts to Standard; Android settings screen unchanged (assembleDebug, compare by reading the diff); simulator walkthrough screenshot of the row.
 - [ ] 7.6 Session and system on Advanced: interruptions (engine restart), headphones out, `AVAudioEngineConfigurationChange` (rebuild, reschedule from the heard position), media services reset, engine kept running between songs while playing, engine paused 1 s after a pause, lock screen through the unchanged NowPlayingCenter.
@@ -72,6 +74,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 - `Connectivity` on iOS (5.4c1) comes from NWPathMonitor: "validated" is just a satisfied path (no captive-portal check like Android's), and the network id is a hash of the path's interfaces and gateways. Nothing drops Ktor's idle connections on a network change yet (Android's `dropIdleConnections` in LimusicApplication).
 - AVFoundation reports twice the real duration for googlevideo itag 140 (item and audio track both say 426 s for a 213 s song; 3.3/4.1). `AvPlayerAdapter` takes the length from the URL's `dur` parameter and ends the item when the position reaches it ("reached dur" in app.log); AV's own end notification is the fallback for URLs without `dur`. Checked by ear on the iPhone (4.5b): seeks land where YouTube's do and songs play to their real end.
+- Advanced engine (7.4a), not yet covered: running dry and seeking past the fetched part were not exercised (on the Mac's network the whole song lands ~0.3 s after the head); check on the iPhone on cellular (7.6/7.14). The engine keeps running while paused and isn't restarted after an interruption or route change until 7.6. HLS/live items fail with 2004 until 7.4b. Speed is ignored until 7.10.
 - Lock screen info lags the player by up to 250 ms (its poll) after a track change.
 - `AvPlayerAdapter` ignores pitch (only speed via `defaultRate`; the pitch row of the speed sheet is hidden on iOS, 5.5), crossfade, skip silence and EQ; `audioSessionId` is unset; no video.
 
@@ -107,6 +110,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-19  7.4a  engine player core (7.4 split; 7.4b = StreamDeck + Advanced start times): data iosMain engine/ `EnginePlayerAdapter`, `EngineQueue`, `AudioGraph` + `Deck`, `TrackSource` (cache / download / growing .part), `AudioEngineChoice` (env `LIMUSIC_ENGINE=advanced`), Loader.ios.kt picks it; PlayerSelfTest PASS on Advanced (download, and stream 9bZkp7q19f0: head 158 KB, first file 147 ms after resolve, ends at the file's real end 252213 vs dur 252261 ms), QueueSelfTest PASS on Advanced (downloads; streams `=JGwWNGJdvx8,…` incl. engine-cache hits on the way back), both PASS on Standard; QueueSelfTest takes `=id1,id2,id3`; data/composeApp iOS compile, assembleDebug OK, data host 43/43, data iOS 44/44, composeApp 75/76 (AppearanceTest pre-existing)
 2026-12-19  7.3  engine fetch pieces (data iosMain mediaservice/engine, not wired in): `RangeFetcher` (the download Range loop, same behaviour; IosDownloadHandler now uses it), `Mp4Fragments` (incremental box walker, sidx ends, plain-MP4 detection), `ProgressiveFetch` + `ChunkPlan` + `AlignedPart` (.part only up to fragment ends, resumable), `EngineCache` (Caches/engine, 100 MB LRU, keep set); new core/data iosTest 22/22 (`:data:iosSimulatorArm64Test`, commonTest now runs on iOS too: SpotifyImportTest moved to androidHostTest); DownloadSelfTest and DownloadTwinSelfTest 1/2 PASS in the simulator; data iOS compile, assembleDebug OK, data host tests 43/43
 2026-12-19  7.2d  P9 re-measured on the iPhone, Release (docs/audio-engine.md Measurements): paused in front, Classic app 0.75 s/min CPU and 0 frames (7.2b: 20.5 s/min, 120 fps), M3 Expressive 0.71, Immersive 0.73, both 0 frames; thermal Nominal; user confirmed playback, lyrics and the wave resume on play (wave flat while paused); no code changed
 2026-12-19  7.2c  paused player frame loops (7.2c split; 7.2d re-measures P9 on the iPhone): `WavySeekBar` passes `waveSpeed = 0.dp` when flat (material3 animated the wave offset at any amplitude, so a paused bar asked for every frame); the Crossfading shimmer's infinite transition is composed only while the label shows (M3 Expressive inside its AnimatedVisibility, Immersive in `ImmersiveCrossfadingLabel`); composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing)
@@ -116,4 +120,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-18  7.0  decisions: hide EQ/crossfade/pitch rows under Standard (7.5); skip 7.13 (skip silence) for now
 2026-12-18  7.0  phase 7 designed (docs only): `docs/audio-engine.md` picks AVAudioEngine on local files filled fragment by fragment (a Mac probe on downloaded itag 140 files: AVAudioFile reads the real length, opens fragment-aligned prefixes, splices bit-exact); tasks 7.1–7.15 above
 2026-12-17  housekeeping  phase 6 (native iOS look) abandoned, `native-ui` branch deleted (nothing kept); phases 0–5 moved to docs/ios-history.md; phase 7 (audio engine) is the next possible phase
-2026-12-16  5.5  hidden on iOS: Spotify import entry in the new-playlist sheet (LibraryScreen passes no onImportSpotify) and the pitch row of the speed/pitch sheet (ModalBottomSheet); Android unchanged; composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing)

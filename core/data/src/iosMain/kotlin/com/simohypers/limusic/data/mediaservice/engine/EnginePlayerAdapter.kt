@@ -1,0 +1,671 @@
+package com.simohypers.limusic.data.mediaservice.engine
+
+import com.simohypers.limusic.common.MERGING_DATA_TYPE
+import com.simohypers.limusic.data.download.DownloadFiles
+import com.simohypers.limusic.data.mediaservice.PlaybackAudioSession
+import com.simohypers.limusic.data.mediaservice.StreamUrlResolver
+import com.simohypers.limusic.domain.data.player.GenericMediaItem
+import com.simohypers.limusic.domain.data.player.GenericPlaybackParameters
+import com.simohypers.limusic.domain.data.player.PlayerConstants
+import com.simohypers.limusic.domain.data.player.PlayerError
+import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerInterface
+import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerListener
+import com.simohypers.limusic.ktorext.getEngine
+import com.simohypers.limusic.logger.Logger
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import platform.AVFAudio.AVAudioFile
+import platform.Foundation.NSURL
+import kotlin.time.TimeSource
+
+private const val TAG = "Engine"
+
+/**
+ * The Advanced player (docs/audio-engine.md): `AVAudioEngine` on local files filled fragment by fragment, behind
+ * the same [MediaPlayerInterface] as AvPlayerAdapter, so the shared handler needs no change. The playlist is an
+ * [EngineQueue] (a copy of AvPlayerAdapter's), one [Deck] plays the current song from its [TrackSource]: the engine
+ * cache's whole file, a download, or the stream as it arrives.
+ *
+ * As with AvPlayerAdapter everything runs on the main thread; state, playing and loading are reported by a 250 ms
+ * poll and on deck events. The position is the deck's heard frame. Length: the URL's `dur` (or a `.dur` file), else
+ * the file's own once complete; the song ends when its last frame has been played back, at the file's real end.
+ * Running dry (the fetch behind playback) reads BUFFERING until the next fragment lands.
+ *
+ * 7.4a: no StreamDeck (HLS/live is reported as an error), no EQ, pitch, crossfade or prefetch yet.
+ */
+@OptIn(ExperimentalForeignApi::class)
+class EnginePlayerAdapter(
+    private val resolver: StreamUrlResolver,
+) : MediaPlayerInterface {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val listeners = mutableListOf<MediaPlayerListener>()
+    private val http =
+        HttpClient(getEngine()) {
+            expectSuccess = false
+            install(HttpTimeout) {
+                connectTimeoutMillis = 20_000
+                socketTimeoutMillis = 30_000
+            }
+        }
+    private val fetcher = RangeFetcher(http, TAG)
+    private val cache = EngineCache.shared
+    private val graph = AudioGraph()
+    private val deck = Deck(graph) { onDeckChange() }
+    private val queue = EngineQueue()
+
+    // Set when an interruption (a call, Siri, another app) paused us while playing.
+    private var resumeAfterInterruption = false
+    private val audioSession =
+        PlaybackAudioSession(
+            onInterruptionBegan = {
+                if (playWhenReady) {
+                    resumeAfterInterruption = true
+                    playWhenReady = false
+                }
+            },
+            onInterruptionEnded = { shouldResume ->
+                val resume = resumeAfterInterruption && shouldResume
+                resumeAfterInterruption = false
+                if (resume) playWhenReady = true
+            },
+            onOutputLost = { playWhenReady = false },
+        )
+
+    private var loadJob: Job? = null
+    private var loadedItem: GenericMediaItem? = null
+    private var source: TrackSource? = null
+    private var retried = false
+    private var failed = false
+    private var ended = false
+    private var lengthMs = 0L
+    private var pendingSeekMs = 0L
+
+    // Start timing for the log: tap → resolved → first file open → first frame heard.
+    private var startMark = TimeSource.Monotonic.markNow()
+    private var resolveMs = -1L
+    private var firstFileMs = -1L
+    private var firstFileKb = 0L
+    private var startFrameMs = 0L
+    private var startLogged = true
+
+    private var lastState = PlayerConstants.STATE_IDLE
+    private var lastPlaying = false
+    private var lastLoading = false
+
+    init {
+        scope.launch {
+            while (isActive) {
+                poll()
+                delay(250)
+            }
+        }
+    }
+
+    // Playback control
+
+    override fun play() {
+        playWhenReady = true
+    }
+
+    override fun pause() {
+        playWhenReady = false
+    }
+
+    override fun stop() {
+        playWhenReady = false
+        unload()
+        graph.stop()
+        audioSession.deactivate()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val target = positionMs.coerceAtLeast(0)
+        ended = false
+        if (!deck.hasSource) {
+            pendingSeekMs = target
+            if (loadedItem == null && currentMediaItem != null) load()
+            poll()
+            return
+        }
+        deck.seek(deck.framesFor(target))
+        listeners.forEach { it.onSeeked(target) }
+        poll()
+    }
+
+    override fun seekTo(
+        mediaItemIndex: Int,
+        positionMs: Long,
+    ) {
+        if (mediaItemIndex !in queue.items.indices) return
+        if (mediaItemIndex == queue.index && loadedItem == queue.items[mediaItemIndex]) {
+            seekTo(positionMs)
+            return
+        }
+        moveTo(mediaItemIndex, positionMs, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+    }
+
+    override fun seekBack() = seekTo((currentPosition - SEEK_STEP_MS).coerceAtLeast(0))
+
+    override fun seekForward() = seekTo(currentPosition + SEEK_STEP_MS)
+
+    override fun seekToNext() {
+        queue.next()?.let { moveTo(it, 0, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_SEEK) }
+    }
+
+    override fun seekToPrevious() {
+        if (currentPosition > PREVIOUS_THRESHOLD_MS || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem()
+    }
+
+    override fun seekToPreviousMediaItem() {
+        queue.previous()?.let { moveTo(it, 0, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_SEEK) }
+    }
+
+    override fun prepare() {
+        if (loadedItem == null && currentMediaItem != null) load()
+    }
+
+    // Media item management
+
+    override fun setMediaItem(mediaItem: GenericMediaItem) {
+        queue.setAll(listOf(mediaItem), 0)
+        notifyTimeline()
+        unload()
+        listeners.forEach { it.onMediaItemTransition(mediaItem, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) }
+    }
+
+    override fun addMediaItem(mediaItem: GenericMediaItem) = addMediaItem(queue.items.size, mediaItem)
+
+    override fun addMediaItem(
+        index: Int,
+        mediaItem: GenericMediaItem,
+    ) {
+        val wasEmpty = queue.add(index, mediaItem)
+        notifyTimeline()
+        if (wasEmpty) {
+            listeners.forEach { it.onMediaItemTransition(mediaItem, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) }
+        }
+    }
+
+    override fun removeMediaItem(index: Int) {
+        if (index !in queue.items.indices) return
+        val removingCurrent = queue.remove(index)
+        notifyTimeline()
+        if (removingCurrent) {
+            if (queue.items.isEmpty()) {
+                unload()
+                listeners.forEach { it.onMediaItemTransition(null, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) }
+            } else {
+                moveTo(queue.index.coerceAtMost(queue.items.lastIndex), 0, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED, force = true)
+            }
+        }
+    }
+
+    override fun moveMediaItem(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
+        if (fromIndex !in queue.items.indices || toIndex !in queue.items.indices || fromIndex == toIndex) return
+        queue.move(fromIndex, toIndex)
+        notifyTimeline()
+    }
+
+    /** As AvPlayerAdapter.setQueue: the loaded song keeps playing while it is still the current one. */
+    override fun setQueue(
+        items: List<GenericMediaItem>,
+        currentIndex: Int,
+        startPositionMs: Long,
+        reload: Boolean,
+        playWhenReady: Boolean?,
+    ) {
+        if (currentIndex !in items.indices) return
+        val playingId = loadedItem?.mediaId
+        queue.setAll(items, currentIndex)
+        notifyTimeline()
+        if (reload || items[currentIndex].mediaId != playingId) {
+            moveTo(currentIndex, startPositionMs, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED, force = true)
+        } else {
+            loadedItem = items[currentIndex]
+        }
+        playWhenReady?.let { this.playWhenReady = it }
+    }
+
+    override fun clearMediaItems() {
+        queue.clear()
+        unload()
+        notifyTimeline()
+        listeners.forEach { it.onMediaItemTransition(null, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) }
+    }
+
+    override fun replaceMediaItem(
+        index: Int,
+        mediaItem: GenericMediaItem,
+    ) {
+        if (index !in queue.items.indices) return
+        val old = queue.items[index]
+        queue.items[index] = mediaItem
+        notifyTimeline()
+        if (index == queue.index && old.mediaId != mediaItem.mediaId) {
+            moveTo(index, 0, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED, force = true)
+        } else if (index == queue.index) {
+            loadedItem = mediaItem
+        }
+    }
+
+    override fun getMediaItemAt(index: Int): GenericMediaItem? = queue.items.getOrNull(index)
+
+    override fun getCurrentMediaTimeLine(): List<GenericMediaItem> = queue.items.toList()
+
+    override fun getUnshuffledIndex(shuffledIndex: Int): Int = queue.unshuffled(shuffledIndex)
+
+    // Playback state
+
+    override val isPlaying: Boolean
+        get() = playWhenReady && deck.hasSource && !deck.dry && !deck.ended && !ended && graph.running
+
+    override val currentPosition: Long
+        get() {
+            if (!deck.hasSource) return pendingSeekMs
+            val ms = deck.msFor(deck.positionFrames())
+            val total = duration
+            return if (total > 0) ms.coerceAtMost(total) else ms
+        }
+
+    override val duration: Long
+        get() =
+            when {
+                lengthMs > 0 -> lengthMs
+                deck.complete -> deck.msFor(deck.playableFrames)
+                else -> TIME_UNSET
+            }
+
+    override val bufferedPosition: Long
+        get() {
+            if (!deck.hasSource) return 0
+            val end = deck.msFor(deck.playableFrames)
+            val total = duration
+            return if (total > 0) end.coerceAtMost(total) else end
+        }
+
+    override val bufferedPercentage: Int
+        get() = duration.takeIf { it > 0 }?.let { (bufferedPosition * 100 / it).toInt().coerceIn(0, 100) } ?: 0
+
+    override val currentMediaItem: GenericMediaItem? get() = queue.current
+    override val currentMediaItemIndex: Int get() = queue.index
+    override val mediaItemCount: Int get() = queue.items.size
+    override val contentPosition: Long get() = currentPosition
+    override val playbackState: Int get() = computeState()
+
+    override fun hasNextMediaItem(): Boolean = queue.next() != null
+
+    override fun hasPreviousMediaItem(): Boolean = queue.previous() != null
+
+    // Playback modes
+
+    override var shuffleModeEnabled: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            queue.shuffle = value
+            val list = queue.playOrder()
+            listeners.forEach { it.onShuffleModeEnabledChanged(value, list) }
+            notifyTimeline()
+        }
+
+    override var repeatMode: Int = PlayerConstants.REPEAT_MODE_OFF
+        set(value) {
+            if (field == value) return
+            field = value
+            queue.repeatMode = value
+            listeners.forEach { it.onRepeatModeChanged(value) }
+        }
+
+    override var playWhenReady: Boolean = false
+        set(value) {
+            field = value
+            if (value) {
+                resumeAfterInterruption = false
+                audioSession.activate()
+                if (ended) {
+                    ended = false
+                    deck.seek(0)
+                }
+                if (loadedItem == null && currentMediaItem != null) load()
+                if (!deck.play()) {
+                    reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_AUDIO_TRACK_INIT_FAILED", "The audio engine would not start")
+                }
+            } else {
+                deck.pause()
+            }
+            poll()
+        }
+
+    // Speed and pitch come with 7.10 (AVAudioUnitTimePitch); kept so callers can set them.
+    override var playbackParameters: GenericPlaybackParameters = GenericPlaybackParameters.DEFAULT
+
+    override val audioSessionId: Int = PlayerConstants.AUDIO_SESSION_ID_UNSET
+
+    override var volume: Float = 1f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            applyVolume()
+            listeners.forEach { it.onVolumeChanged(field) }
+        }
+
+    override var sleepFadeFactor: Float = 1f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            applyVolume()
+        }
+
+    // Crossfade (7.11) and skip silence (7.13, skipped) not yet; kept so callers can set them.
+    override var crossfadeSuppressed: Boolean = false
+    override var albumTrackIds: Set<String> = emptySet()
+    override var skipSilenceEnabled: Boolean = false
+
+    override fun addListener(listener: MediaPlayerListener) {
+        listeners.add(listener)
+    }
+
+    override fun removeListener(listener: MediaPlayerListener) {
+        listeners.remove(listener)
+    }
+
+    override fun release() {
+        unload()
+        listeners.clear()
+        scope.cancel()
+        graph.stop()
+        audioSession.release()
+        http.close()
+    }
+
+    /** The engine's view of the current song, for self-tests and logs. */
+    fun diagnostics(): String =
+        "engine: ${source?.origin ?: "no source"}, playable ${deck.msFor(deck.playableFrames)} ms" +
+            "${if (deck.complete) " (complete)" else ""}, dry ${deck.dry}, ended ${deck.ended}, running ${graph.running}"
+
+    // Internals
+
+    private fun applyVolume() {
+        graph.outputVolume = volume * sleepFadeFactor
+    }
+
+    private fun moveTo(
+        newIndex: Int,
+        positionMs: Long,
+        reason: Int,
+        force: Boolean = false,
+    ) {
+        if (newIndex !in queue.items.indices) return
+        if (newIndex == queue.index && !force && loadedItem == queue.items[newIndex]) {
+            seekTo(positionMs)
+            return
+        }
+        queue.index = newIndex
+        unload()
+        pendingSeekMs = positionMs.coerceAtLeast(0)
+        listeners.forEach { it.onMediaItemTransition(queue.items[newIndex], reason) }
+        if (playWhenReady) load()
+        poll()
+    }
+
+    /** Drops the current song from the deck; the playlist and its index stay, and so does the engine. */
+    private fun unload() {
+        loadJob?.cancel()
+        loadJob = null
+        loadedItem = null
+        source = null
+        retried = false
+        failed = false
+        ended = false
+        lengthMs = 0
+        pendingSeekMs = 0
+        startLogged = true
+        deck.clear()
+        poll()
+    }
+
+    /**
+     * Finds the current entry's frames and feeds them to the deck: the engine cache's whole file without asking
+     * anything, else the resolver's answer (a download, or a stream to fetch). [retry] skips both caches.
+     */
+    private fun load(retry: Boolean = false) {
+        val item = currentMediaItem ?: return
+        val videoId = item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
+        loadJob?.cancel()
+        deck.clear()
+        loadedItem = item
+        source = null
+        failed = false
+        ended = false
+        lengthMs = 0
+        startMark = TimeSource.Monotonic.markNow()
+        resolveMs = -1
+        firstFileMs = -1
+        startFrameMs = pendingSeekMs
+        startLogged = false
+        trimCache()
+        poll()
+        loadJob =
+            scope.launch {
+                val picked =
+                    try {
+                        pickSource(item, videoId, retry)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Logger.e(TAG, "resolve ${item.mediaId}: $e")
+                        null
+                    }
+                // A newer load cancelled this one; the repository may have swallowed that and returned null.
+                ensureActive()
+                if (loadedItem?.mediaId != item.mediaId) return@launch
+                resolveMs = startMark.elapsedNow().inWholeMilliseconds
+                when {
+                    picked == null -> {
+                        reportError(ERROR_NO_STREAM, "ERROR_CODE_IO_FILE_NOT_FOUND", "No stream for ${item.mediaId}")
+                        return@launch
+                    }
+                    picked is Picked.Unsupported -> {
+                        reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED", "HLS/live not on the engine yet (${item.mediaId})")
+                        return@launch
+                    }
+                }
+                val src = (picked as Picked.Source).source
+                source = src
+                lengthMs = src.lengthMs
+                Logger.i(TAG, "loading ${item.mediaId}${if (retry) " (retry)" else ""}, ${src.origin}, dur $lengthMs ms, resolve $resolveMs ms")
+                try {
+                    src.deliver { file, complete -> onFile(item, src, file, complete) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    onSourceFailed(item, videoId, e)
+                }
+            }
+    }
+
+    private sealed interface Picked {
+        class Source(
+            val source: TrackSource,
+        ) : Picked
+
+        data object Unsupported : Picked
+    }
+
+    private suspend fun pickSource(
+        item: GenericMediaItem,
+        videoId: String,
+        retry: Boolean,
+    ): Picked? {
+        if (!retry) {
+            cache.finishedFile(videoId)?.let { file ->
+                cache.touch(videoId)
+                return Picked.Source(TrackSource.Local(videoId, file.toString(), "engine cache", cache.lengthMs(videoId)))
+            }
+        }
+        val url = resolver.resolve(item, retry) ?: return null
+        if (url.startsWith("file:")) {
+            val path = NSURL.URLWithString(url)?.path ?: return null
+            return Picked.Source(TrackSource.Local(videoId, path, "downloaded file", DownloadFiles.lengthMsOf(path)))
+        }
+        if (isManifestUrl(url)) return Picked.Unsupported
+        return Picked.Source(
+            TrackSource.Stream(videoId, url, fetcher, cache) {
+                // RangeFetcher asks once after a 403/410: a fresh resolve (the resolver's retry invalidates the format).
+                Logger.i(TAG, "renewing the URL of $videoId")
+                resolver.resolve(item, retry = true) ?: error("no stream for $videoId on renew")
+            },
+        )
+    }
+
+    private fun onFile(
+        item: GenericMediaItem,
+        src: TrackSource,
+        file: AVAudioFile,
+        complete: Boolean,
+    ) {
+        if (loadedItem?.mediaId != item.mediaId || source !== src) return
+        if (!deck.hasSource) {
+            val rate = file.processingFormat.sampleRate
+            deck.load(file, complete, (pendingSeekMs * rate / 1000).toLong())
+            pendingSeekMs = 0
+            firstFileMs = startMark.elapsedNow().inWholeMilliseconds
+            firstFileKb = src.playableBytes / 1024
+            Logger.i(TAG, "${item.mediaId}: first file ${deck.msFor(file.length)} ms open after $firstFileMs ms${if (complete) " (whole)" else ""}")
+            if (playWhenReady && !deck.play()) {
+                reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_AUDIO_TRACK_INIT_FAILED", "The audio engine would not start")
+                return
+            }
+        } else {
+            deck.extend(file, complete)
+        }
+        if (complete) Logger.i(TAG, "${item.mediaId}: complete, ${deck.msFor(file.length)} ms (dur $lengthMs ms)")
+        poll()
+    }
+
+    /** One retry from a fresh resolve (a file that won't open is dropped from the cache first), then an error. */
+    private fun onSourceFailed(
+        item: GenericMediaItem,
+        videoId: String,
+        error: Throwable,
+    ) {
+        if (loadedItem?.mediaId != item.mediaId) return
+        Logger.e(TAG, "playback failed for ${item.mediaId}: $error")
+        if (!retried) {
+            retried = true
+            pendingSeekMs = if (deck.hasSource) currentPosition else pendingSeekMs
+            if (error is TrackSource.OpenFailed) cache.delete(videoId)
+            load(retry = true)
+            return
+        }
+        reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_IO_BAD_HTTP_STATUS", error.message ?: error.toString())
+    }
+
+    private fun onDeckChange() {
+        if (deck.ended && !ended && loadedItem != null) onItemEnded("end of file")
+        poll()
+    }
+
+    private fun onItemEnded(why: String) {
+        if (ended) return
+        Logger.i(TAG, "ended ${loadedItem?.mediaId} at $currentPosition ms ($why)")
+        if (repeatMode == PlayerConstants.REPEAT_MODE_ONE) {
+            deck.seek(0)
+            listeners.forEach { it.onMediaItemTransition(currentMediaItem, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_REPEAT) }
+            return
+        }
+        val next = queue.next()
+        if (next != null) {
+            moveTo(next, 0, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO, force = true)
+        } else {
+            ended = true
+            poll()
+        }
+    }
+
+    private fun reportError(
+        code: Int,
+        codeName: String,
+        message: String,
+    ) {
+        Logger.e(TAG, message)
+        loadJob?.cancel()
+        deck.clear()
+        failed = true
+        poll()
+        val error = PlayerError(errorCode = code, errorCodeName = codeName, message = message)
+        listeners.forEach { it.onPlayerError(error) }
+    }
+
+    /** Keeps the cache within its limit, never touching the current, previous and next songs. */
+    private fun trimCache() {
+        val keep = listOfNotNull(queue.current, queue.previous()?.let(queue.items::get), queue.next()?.let(queue.items::get))
+            .map { it.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO) }
+            .toSet()
+        scope.launch(Dispatchers.IO) { runCatching { cache.trim(keep) }.onFailure { Logger.w(TAG, "cache trim: $it") } }
+    }
+
+    private fun computeState(): Int =
+        when {
+            ended -> PlayerConstants.STATE_ENDED
+            loadedItem == null || failed -> PlayerConstants.STATE_IDLE
+            !deck.hasSource || deck.dry -> PlayerConstants.STATE_BUFFERING
+            else -> PlayerConstants.STATE_READY
+        }
+
+    private fun poll() {
+        val state = computeState()
+        if (state != lastState) {
+            lastState = state
+            listeners.forEach { it.onPlaybackStateChanged(state) }
+        }
+        val playing = isPlaying
+        if (playing != lastPlaying) {
+            lastPlaying = playing
+            listeners.forEach { it.onIsPlayingChanged(playing) }
+        }
+        val loading = state == PlayerConstants.STATE_BUFFERING
+        if (loading != lastLoading) {
+            lastLoading = loading
+            listeners.forEach { it.onIsLoadingChanged(loading) }
+        }
+        if (!startLogged && playing && currentPosition > startFrameMs) {
+            startLogged = true
+            Logger.i(
+                TAG,
+                "engine start ${loadedItem?.mediaId}: resolve $resolveMs ms, first file $firstFileMs ms ($firstFileKb KB), " +
+                    "first render ≤ ${startMark.elapsedNow().inWholeMilliseconds} ms, ${source?.origin}",
+            )
+        }
+    }
+
+    private fun notifyTimeline() {
+        val list = queue.items.toList()
+        listeners.forEach { it.onTimelineChanged(list, "TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED") }
+    }
+
+    private companion object {
+        const val SEEK_STEP_MS = 10_000L
+        const val PREVIOUS_THRESHOLD_MS = 3_000L
+
+        // Media3's C.TIME_UNSET, which shared code checks for.
+        const val TIME_UNSET = Long.MIN_VALUE + 1
+
+        // Media3's PlaybackException codes, so shared error handling reads them the same way.
+        const val ERROR_NO_STREAM = 2005
+        const val ERROR_PLAYBACK_FAILED = 2004
+    }
+}

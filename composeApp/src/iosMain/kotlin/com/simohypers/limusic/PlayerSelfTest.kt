@@ -1,6 +1,7 @@
 package com.simohypers.limusic
 
 import com.simohypers.limusic.data.mediaservice.AvPlayerAdapter
+import com.simohypers.limusic.data.mediaservice.engine.EnginePlayerAdapter
 import com.simohypers.limusic.domain.data.player.GenericMediaItem
 import com.simohypers.limusic.domain.data.player.GenericMediaMetadata
 import com.simohypers.limusic.domain.data.player.PlayerConstants
@@ -23,7 +24,7 @@ private const val ENV = "LIMUSIC_SELFTEST_PLAYER"
 private const val DEFAULT_VIDEO_ID = "dQw4w9WgXcQ"
 
 /**
- * Drives the AVPlayer adapter directly, under the handler: play, seek, pause,
+ * Drives the player (AvPlayerAdapter, or EnginePlayerAdapter with `LIMUSIC_ENGINE=advanced`) directly, under the handler: play, seek, pause,
  * resume, then a seek near the end to see the song finish. Each step logs `Player self-test: ...`
  * to app.log and the run ends with PASS or FAIL.
  * `SIMCTL_CHILD_LIMUSIC_SELFTEST_PLAYER=1 xcrun simctl launch booted com.raymond.limusic` (or `=<videoId>`).
@@ -36,6 +37,8 @@ internal fun maybeSelfTestPlayer() {
         delay(3_000) // the PoToken WebView needs the first window
         val player = KoinPlatformTools.defaultContext().get().get<MediaPlayerHandler>().player
         val av = player as? AvPlayerAdapter
+        val engine = player as? EnginePlayerAdapter
+        fun diagnostics() = av?.avDiagnostics() ?: engine?.diagnostics()
         val failures = mutableListOf<String>()
         fun log(step: String) = Logger.i(TAG, "Player self-test: $step (pos ${player.currentPosition} ms, state ${player.playbackState}, playing ${player.isPlaying})")
         fun expect(ok: Boolean, what: String) {
@@ -61,7 +64,7 @@ internal fun maybeSelfTestPlayer() {
         player.setMediaItem(GenericMediaItem(videoId, videoId, GenericMediaMetadata(title = "self-test")))
         player.play()
         expect(waitFor(60_000) { player.isPlaying }, "starts playing (${started.elapsedNow().inWholeMilliseconds} ms)")
-        log("playing; duration ${player.duration} ms; ${av?.avDiagnostics()}")
+        log("playing; duration ${player.duration} ms; ${diagnostics()}")
 
         delay(3_000)
         expect(player.currentPosition in 2_000..5_000, "position advances, ${player.currentPosition} ms after 3 s")
@@ -70,7 +73,7 @@ internal fun maybeSelfTestPlayer() {
         expect(waitFor(15_000) { player.isPlaying && player.currentPosition in 60_000..62_000 }, "seek to 60 s lands (${player.currentPosition} ms)")
         delay(2_000)
         expect(player.currentPosition in 61_000..64_000, "plays on after seek (${player.currentPosition} ms)")
-        log("after seek; buffered ${player.bufferedPosition} ms; ${av?.avDiagnostics()}")
+        log("after seek; buffered ${player.bufferedPosition} ms; ${diagnostics()}")
 
         player.pause()
         delay(1_000)
@@ -91,7 +94,7 @@ internal fun maybeSelfTestPlayer() {
                 waitFor(20_000) { player.playbackState == PlayerConstants.STATE_ENDED },
                 "song ends after seeking to 5 s before its end (${player.currentPosition}/$duration ms)",
             )
-            log("end; ${av?.avDiagnostics()}")
+            log("end; ${diagnostics()}")
         } else {
             expect(false, "duration known ($duration)")
         }

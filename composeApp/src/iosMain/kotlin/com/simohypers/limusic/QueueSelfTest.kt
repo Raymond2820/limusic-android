@@ -25,11 +25,13 @@ private val VIDEO_IDS = listOf("dQw4w9WgXcQ", "fJ9rUzIMcZQ", "kJQP7kiw5Fk")
  * Drives the shared handler (MediaServiceHandlerImpl over AvPlayerAdapter) the way the UI does: a
  * three-song queue, then Next, Next, SkipToPrevious, Previous at the start of a song, and auto-advance
  * when a song ends. Each step logs `Queue self-test: ...` to app.log and the run ends with PASS or FAIL.
- * `SIMCTL_CHILD_LIMUSIC_SELFTEST_QUEUE=1 xcrun simctl launch booted com.raymond.limusic`.
+ * `SIMCTL_CHILD_LIMUSIC_SELFTEST_QUEUE=1 xcrun simctl launch booted com.raymond.limusic` (or `=id1,id2,id3`).
  */
 @OptIn(DelicateCoroutinesApi::class)
 internal fun maybeSelfTestQueue() {
-    NSProcessInfo.processInfo.environment[ENV] as? String ?: return
+    val value = NSProcessInfo.processInfo.environment[ENV] as? String ?: return
+    // `=id1,id2,id3` plays other songs (e.g. ones not downloaded, to stream them).
+    val ids = value.split(',').filter { it.length == 11 }.takeIf { it.size == 3 } ?: VIDEO_IDS
     GlobalScope.launch(Dispatchers.Main) {
         delay(3_000) // the PoToken WebView needs the first window
         val handler = KoinPlatformTools.defaultContext().get().get<MediaPlayerHandler>()
@@ -58,7 +60,7 @@ internal fun maybeSelfTestQueue() {
                 true
             } ?: false
 
-        val tracks = VIDEO_IDS.mapIndexed { i, id -> selfTestTrack(id, "Self-test ${i + 1}") }
+        val tracks = ids.mapIndexed { i, id -> selfTestTrack(id, "Self-test ${i + 1}") }
         handler.setQueueData(
             QueueData.Data(
                 listTracks = ArrayList(tracks),
@@ -69,32 +71,32 @@ internal fun maybeSelfTestQueue() {
             ),
         )
         handler.loadMediaItem(tracks.first(), Config.PLAYLIST_CLICK, 0)
-        expect(playingSong(VIDEO_IDS[0]), "first song plays")
+        expect(playingSong(ids[0]), "first song plays")
         expect(handler.controlState.value.isNextAvailable, "next is available on the first song")
         expect((handler.queueData.value?.data?.listTracks?.size ?: 0) >= 3, "queue holds the three songs")
 
         handler.onPlayerEvent(PlayerEvent.Next)
-        expect(playingSong(VIDEO_IDS[1]), "Next plays the second song")
+        expect(playingSong(ids[1]), "Next plays the second song")
         expect(handler.controlState.value.isPreviousAvailable, "previous is available on the second song")
 
         handler.onPlayerEvent(PlayerEvent.Next)
-        expect(playingSong(VIDEO_IDS[2]), "Next plays the third song")
+        expect(playingSong(ids[2]), "Next plays the third song")
 
         handler.onPlayerEvent(PlayerEvent.SkipToPrevious)
-        expect(playingSong(VIDEO_IDS[1]), "SkipToPrevious goes back to the second song")
+        expect(playingSong(ids[1]), "SkipToPrevious goes back to the second song")
 
         // Previous within the first 3 s goes to the song before; later it restarts the song.
         delay(4_000)
         handler.onPlayerEvent(PlayerEvent.Previous)
         delay(1_500)
-        expect(current() == VIDEO_IDS[1] && handler.player.currentPosition < 3_000, "Previous after 3 s restarts the song")
+        expect(current() == ids[1] && handler.player.currentPosition < 3_000, "Previous after 3 s restarts the song")
         handler.onPlayerEvent(PlayerEvent.Previous)
-        expect(playingSong(VIDEO_IDS[0]), "Previous at the start goes to the first song")
+        expect(playingSong(ids[0]), "Previous at the start goes to the first song")
 
         val duration = handler.player.duration
         if (duration > 10_000) {
             handler.player.seekTo(duration - 3_000)
-            expect(playingSong(VIDEO_IDS[1], 30_000), "the first song ends and the second one starts on its own")
+            expect(playingSong(ids[1], 30_000), "the first song ends and the second one starts on its own")
         } else {
             expect(false, "duration known ($duration)")
         }
