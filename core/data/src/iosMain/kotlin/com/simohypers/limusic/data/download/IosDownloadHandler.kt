@@ -8,6 +8,10 @@ import coil3.request.ImageRequest
 import com.simohypers.limusic.common.Connectivity
 import com.simohypers.limusic.common.DownloadTwins
 import com.simohypers.limusic.common.NetworkCost
+import com.simohypers.limusic.data.mediaservice.engine.RangeFetcher
+import com.simohypers.limusic.data.mediaservice.engine.RangeTarget
+import com.simohypers.limusic.data.mediaservice.engine.isNetworkFailure
+import com.simohypers.limusic.data.mediaservice.engine.withoutRangeParam
 import com.simohypers.limusic.data.mediaservice.urlDuration
 import com.simohypers.limusic.domain.data.entities.DownloadState
 import com.simohypers.limusic.domain.data.model.lyrics.LyricsSource
@@ -26,12 +30,6 @@ import com.simohypers.limusic.ktorext.getEngine
 import com.simohypers.limusic.logger.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.header
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,9 +57,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okio.BufferedSink
 import okio.use
 import kotlin.concurrent.AtomicInt
-import kotlin.math.min
 import kotlin.time.TimeSource
 
 /**
@@ -113,6 +111,8 @@ internal class IosDownloadHandler(
                 socketTimeoutMillis = 30_000
             }
         }
+
+    private val fetcher = RangeFetcher(http, TAG)
 
     private val resolveLock = Mutex()
     private val lyricsLock = Mutex()
@@ -496,85 +496,50 @@ internal class IosDownloadHandler(
         id: String,
         done: AtomicInt,
     ) {
-        var url = resolve(id, fresh = false)
-        var renewed = false
-        var total: Long? = null
-        var position = DownloadFiles.sizeOf(DownloadFiles.part(id))
-        var attempt = 0
+        val url = resolve(id, fresh = false)
         setInFlightState(id, DownloadState.STATE_DOWNLOADING)
-        while (total == null || position < total) {
-            val last = position + CHUNK - 1
-            val end = total?.let { min(last, it - 1) } ?: last
-            val start = position
-            val status =
-                try {
-                    http.prepareGet(url) { header(HttpHeaders.Range, "bytes=$position-$end") }.execute { response ->
-                        val code = response.status
-                        when {
-                            code == HttpStatusCode.PartialContent -> {
-                                total = totalFromContentRange(response.headers[HttpHeaders.ContentRange]) ?: total
-                            }
-                            code == HttpStatusCode.OK -> {
-                                // The range was ignored: this is the whole file, so start it over.
-                                DownloadFiles.delete(id)
-                                position = 0
-                                total = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                            }
-                            else -> return@execute code
-                        }
-                        val channel = response.bodyAsChannel()
-                        val buffer = ByteArray(64 * 1024)
-                        DownloadFiles.appendTo(id).use { sink ->
-                            while (true) {
-                                val read = channel.readAvailable(buffer)
-                                if (read < 0) break
-                                sink.write(buffer, 0, read)
-                                position += read
-                                total?.let { done.value = (position * 1000 / it).toInt() }
-                            }
-                        }
-                        // No total given: a chunk short of what was asked for is the file's end.
-                        if (total == null && (code == HttpStatusCode.OK || position - start < CHUNK)) total = position
-                        // An empty answer is a failure like a dropped connection, or this would loop.
-                        if (position == start && position < (total ?: Long.MAX_VALUE)) throw EmptyResponseException(position)
-                        code
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // A dropped connection: what arrived is kept, and the next try goes on from there.
-                    if (++attempt > MAX_RETRIES) throw e
-                    Logger.i(TAG, "$id: network error at $position, retry $attempt")
-                    delay(RETRY_DELAY_MS * attempt)
-                    position = DownloadFiles.sizeOf(DownloadFiles.part(id))
-                    continue
-                }
-                when (status) {
-                    HttpStatusCode.PartialContent, HttpStatusCode.OK -> attempt = 0
-                    HttpStatusCode.Forbidden, HttpStatusCode.Gone -> {
-                        // The URL expired or was refused: one fresh lookup, then give up.
-                        if (renewed) throw DownloadException("HTTP ${status.value}")
-                        renewed = true
-                        streamRepository.invalidateFormat(id)
-                        url = resolve(id, fresh = true)
-                    }
-                    HttpStatusCode.TooManyRequests -> {
-                        PlaybackRefusals.block(PlaybackRefusals.RATE_LIMITED)
-                        throw DownloadException("HTTP 429")
-                    }
-                    HttpStatusCode.RequestedRangeNotSatisfiable -> {
-                        // The partial file is no use (a different file, or already whole): start over once.
-                        if (position == 0L || renewed) throw DownloadException("HTTP 416")
-                        renewed = true
-                        DownloadFiles.delete(id)
-                        position = 0
-                        total = null
-                    }
-                    else -> throw DownloadException("HTTP ${status.value}")
-                }
+        val target = PartFile(id)
+        val finalUrl =
+            fetcher.fetch(
+                id = id,
+                url = url,
+                target = target,
+                renew = {
+                    streamRepository.invalidateFormat(id)
+                    resolve(id, fresh = true)
+                },
+                chunkEnd = { position, _, _ -> position + CHUNK - 1 },
+                onProgress = { position, total -> done.value = (position * 1000 / total).toInt() },
+            )
+        val bytes = target.position
+        DownloadFiles.finish(id, urlDuration(finalUrl))
+        Logger.i(TAG, "$id downloaded, ${bytes / 1024} KB")
+    }
+
+    /** The song's partial file in the downloads folder, as the Range loop's target. */
+    private class PartFile(
+        private val id: String,
+    ) : RangeTarget {
+        private var sink: BufferedSink? = null
+
+        override val position get() = DownloadFiles.sizeOf(DownloadFiles.part(id))
+
+        override fun restart() {
+            settle(null)
+            DownloadFiles.delete(id)
         }
-        DownloadFiles.finish(id, urlDuration(url))
-        Logger.i(TAG, "$id downloaded, ${position / 1024} KB")
+
+        override fun write(
+            bytes: ByteArray,
+            count: Int,
+        ) {
+            (sink ?: DownloadFiles.appendTo(id).also { sink = it }).write(bytes, 0, count)
+        }
+
+        override fun settle(total: Long?) {
+            sink?.close()
+            sink = null
+        }
     }
 
     /** A stream URL for [id], or an exception saying why there is none. */
@@ -742,35 +707,12 @@ internal class IosDownloadHandler(
         const val TAG = "Download"
         const val CHUNK = 4L * 1024 * 1024
         const val MAX_PARALLEL = 3
-        const val MAX_RETRIES = 3
-        const val RETRY_DELAY_MS = 2_000L
         const val LOOKUP_GAP_MS = 3_000L
         const val REFUSED_DOWNLOADS = "refused_downloads"
         const val QUEUE = "ios_download_queue"
     }
 }
 
-/**
- * A failure the network caused, so worth trying again once one is back: no working network when
- * it failed, or a connection error, timeout or cut-off answer on the way (Ktor's and Darwin's are
- * kotlinx.io IOExceptions; a full disk is okio's and is not one).
- */
-private fun isNetworkFailure(error: Throwable): Boolean =
-    !Connectivity.state.value.validated ||
-        generateSequence(error) { it.cause }.take(8).any { it is kotlinx.io.IOException || it is EmptyResponseException }
-
-private class EmptyResponseException(
-    position: Long,
-) : Exception("Empty response at $position")
-
 private class DownloadException(
     message: String,
 ) : Exception(message)
-
-private val RANGE_PARAM = Regex("([?&])range=\\d+-\\d*(&?)")
-
-/** The URL without its `range=a-b` query parameter, so the Range header is the only one (as Android's ChunkedDataSource). */
-internal fun withoutRangeParam(url: String): String = RANGE_PARAM.replace(url) { m -> if (m.groupValues[2].isNotEmpty()) m.groupValues[1] else "" }
-
-/** The total in `bytes 0-4194303/7654321`, or null when absent or `*`. */
-internal fun totalFromContentRange(value: String?): Long? = value?.substringAfterLast('/', "")?.toLongOrNull()

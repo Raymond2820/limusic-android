@@ -1,7 +1,7 @@
 package com.simohypers.limusic.data.mediaservice.engine
 
 import com.simohypers.limusic.data.download.DownloadFiles
-import com.simohypers.limusic.data.download.withoutRangeParam
+import com.simohypers.limusic.data.mediaservice.engine.withoutRangeParam
 import com.simohypers.limusic.data.mediaservice.urlDuration
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.repository.StreamRepository

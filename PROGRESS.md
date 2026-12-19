@@ -5,14 +5,14 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 ## Current state
 
-- Phase: phases 0–5 done. Phase 7 (audio engine) on branch `audio-engine`: design in `docs/audio-engine.md`, tasks below; 7.1 proof PASS on simulator and iPhone; 7.2b baselines measured (bare engine passes P1 and start delay); 7.2d: paused player idle (0 frames, 0.75 s/min).
-- Android build: passes (assembleDebug, 2026-12-18)
+- Phase: phases 0–5 done. Phase 7 (audio engine) on branch `audio-engine`: design in `docs/audio-engine.md`, tasks below; 7.1 proof PASS on simulator and iPhone; 7.2b baselines measured (bare engine passes P1 and start delay); 7.2d: paused player idle (0 frames, 0.75 s/min); 7.3: fetch, fragment walker and engine cache built and unit-tested, not wired in yet.
+- Android build: passes (assembleDebug, 2026-12-19)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
 - In progress: none
 
 ## Next up
 
-7.3 `RangeFetcher`, `Mp4Fragments`, `ProgressiveFetch` and `EngineCache` (data iosMain, iosTest; simulator only).
+7.4 `EnginePlayerAdapter` core (data iosMain; simulator self-tests with `LIMUSIC_ENGINE=advanced`). May need splitting: queue + one deck + TrackSource first, then errors/renew and `StreamDeck`.
 
 ## Tasks
 
@@ -32,7 +32,7 @@ Design: `docs/audio-engine.md` (approach A, AVAudioEngine on local files filled 
 - [x] 7.2d P9 re-measured on the iPhone, Release (needs the user at the phone): Release build signed for the device (4.9 method), installed. Paused 60 s in front on Classic (after the marquee), `scripts/gpu-by-process.sh` + `cpu-by-process.sh`; then a quick look on M3 Expressive and Immersive paused. If frames/s stays high, find the next loop (Compose frame counters) before moving on.
   Done when: the app's frames/s near 0 and CPU well under 7.2b's 20.5 s/min (numbers into docs/audio-engine.md Measurements, P9 line); playback, the seek bar's wave and lyrics resume as soon as play resumes.
 
-- [ ] 7.3 `RangeFetcher` out of `IosDownloadHandler.fetch` (same behaviour), `Mp4Fragments`, `ProgressiveFetch` (chunk plan) and `EngineCache` (Caches/engine, LRU 100 MB).
+- [x] 7.3 `RangeFetcher` out of `IosDownloadHandler.fetch` (same behaviour), `Mp4Fragments`, `ProgressiveFetch` (chunk plan) and `EngineCache` (Caches/engine, LRU 100 MB).
   Done when: `:data:iosSimulatorArm64Test` (new iosTest: fragment walk on fixture bytes, chunk plan, LRU) passes; DownloadSelfTest and DownloadTwinSelfTest still PASS in the simulator.
 - [ ] 7.4 `EnginePlayerAdapter` core: `EngineQueue` (copy of AvPlayerAdapter's queue logic), one deck, `TrackSource` (download / cache / growing .part), play/pause/seek/stop, state/loading/playing poll, end at the real end, BUFFERING when running dry, 403/410 renew, retry without the cached file, errors 2004/2005; `StreamDeck` for HLS/live; picked in Loader.ios.kt by `LIMUSIC_ENGINE=advanced` only (no UI yet).
   Done when: PlayerSelfTest and QueueSelfTest PASS with `LIMUSIC_ENGINE=advanced` and still PASS without it; `ENGINE_START` self-test logs start times.
@@ -107,6 +107,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-19  7.3  engine fetch pieces (data iosMain mediaservice/engine, not wired in): `RangeFetcher` (the download Range loop, same behaviour; IosDownloadHandler now uses it), `Mp4Fragments` (incremental box walker, sidx ends, plain-MP4 detection), `ProgressiveFetch` + `ChunkPlan` + `AlignedPart` (.part only up to fragment ends, resumable), `EngineCache` (Caches/engine, 100 MB LRU, keep set); new core/data iosTest 22/22 (`:data:iosSimulatorArm64Test`, commonTest now runs on iOS too: SpotifyImportTest moved to androidHostTest); DownloadSelfTest and DownloadTwinSelfTest 1/2 PASS in the simulator; data iOS compile, assembleDebug OK, data host tests 43/43
 2026-12-19  7.2d  P9 re-measured on the iPhone, Release (docs/audio-engine.md Measurements): paused in front, Classic app 0.75 s/min CPU and 0 frames (7.2b: 20.5 s/min, 120 fps), M3 Expressive 0.71, Immersive 0.73, both 0 frames; thermal Nominal; user confirmed playback, lyrics and the wave resume on play (wave flat while paused); no code changed
 2026-12-19  7.2c  paused player frame loops (7.2c split; 7.2d re-measures P9 on the iPhone): `WavySeekBar` passes `waveSpeed = 0.dp` when flat (material3 animated the wave offset at any amplitude, so a paused bar asked for every frame); the Crossfading shimmer's infinite transition is composed only while the label shows (M3 Expressive inside its AnimatedVisibility, Immersive in `ImmersiveCrossfadingLabel`); composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing)
 2026-12-18  7.2b  baselines on the iPhone, Release (numbers in docs/audio-engine.md Measurements): P1 locked Standard 6.49 s/min vs bare proof graph 5.95 (gate passed, target for Advanced ≤ 7.09); P5 Standard app 11.14 s/20 s, GPU 33.8%; P9 paused in front: no audio I/O but the app redraws at 120 fps (20.5 s/min, Known issues); start delay Wi-Fi Standard 1009/1165 ms vs proof 653/721 (median/p90), cellular 4377/4853 vs 1200/1304; thermal Nominal throughout; new `WINDOW=` in cpu-by-process.sh and scripts/gpu-by-process.sh, Instruments drop-out workaround in docs/ios-notes.md
@@ -116,4 +117,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-18  7.0  phase 7 designed (docs only): `docs/audio-engine.md` picks AVAudioEngine on local files filled fragment by fragment (a Mac probe on downloaded itag 140 files: AVAudioFile reads the real length, opens fragment-aligned prefixes, splices bit-exact); tasks 7.1–7.15 above
 2026-12-17  housekeeping  phase 6 (native iOS look) abandoned, `native-ui` branch deleted (nothing kept); phases 0–5 moved to docs/ios-history.md; phase 7 (audio engine) is the next possible phase
 2026-12-16  5.5  hidden on iOS: Spotify import entry in the new-playlist sheet (LibraryScreen passes no onImportSpotify) and the pitch row of the speed/pitch sheet (ModalBottomSheet); Android unchanged; composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing)
-2026-12-16  5.4d  downloads confirmed by the user on the iPhone (offline play, background, Wi-Fi only, resume after close, notification); asked for a warning when downloading offline: shared `downloadingToast()` (composeApp utils/DownloadToast.kt, Connectivity.hasNetwork) says "No connection. Downloads will start when you're back online." instead of "Downloading" in the 5 download toasts (Android too); composeApp iOS compile, assembleDebug OK, composeApp host tests 75/76 (AppearanceTest pre-existing); reinstalled on the iPhone
