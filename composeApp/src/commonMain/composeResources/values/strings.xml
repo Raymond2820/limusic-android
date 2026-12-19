@@ -209,6 +209,10 @@
     <string name="balance_media_loudness">Even out how loud tracks play, so a quiet master is not buried by the one after it.</string>
     <string name="normalize_volume">Volume normalization</string>
     <string name="audio">Audio</string>
+    <string name="audio_engine">Audio engine</string>
+    <string name="audio_engine_standard">Standard</string>
+    <string name="audio_engine_advanced">Advanced</string>
+    <string name="audio_engine_restart_hint">Takes effect the next time Limusic starts.</string>
     <string name="no_equalizer">Your device doesn't have equalizer</string>
     <string name="open_system_equalizer">Open system equalizer</string>
     <string name="use_your_system_equalizer">Use your system equalizer</string>

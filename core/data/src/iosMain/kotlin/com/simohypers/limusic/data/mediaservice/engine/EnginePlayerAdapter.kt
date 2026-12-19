@@ -731,6 +731,8 @@ class EnginePlayerAdapter(
         }
         if (!startLogged && playing && currentPosition > startFrameMs) {
             startLogged = true
+            // Only a buffer the engine rendered counts for the launch canary, not the stream deck's AVPlayer.
+            if (!onStream) AudioEngineChoice.engineRendered()
             Logger.i(
                 TAG,
                 "engine start ${loadedItem?.mediaId}: resolve $resolveMs ms, first file $firstFileMs ms ($firstFileKb KB), " +

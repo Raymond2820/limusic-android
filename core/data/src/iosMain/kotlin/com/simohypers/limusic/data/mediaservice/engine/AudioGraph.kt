@@ -57,6 +57,7 @@ internal class AudioGraph {
     fun ensureRunning(): Boolean {
         if (engine.isRunning()) return true
         engine.prepare()
+        AudioEngineChoice.engineStarting()
         val ok = call("engine start") { engine.startAndReturnError(it) }
         if (ok) Logger.i(TAG, "engine started")
         return ok && engine.isRunning()

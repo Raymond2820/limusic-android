@@ -74,6 +74,30 @@ final class WalkthroughUITests: XCTestCase {
         shot("08-mood", wait: 6)
     }
 
+    /// Settings > Playback: the "Audio engine" row (7.5), its choice dialog, and no EQ/crossfade rows under Standard.
+    func testAudioEngineRow() {
+        Thread.sleep(forTimeInterval: 8)
+        // Home's settings icon has no label: the rightmost button of the top bar (402 pt wide screen).
+        app.coordinate(withNormalizedOffset: CGVector(dx: 374.0 / 402.0, dy: 98.0 / 874.0)).tap()
+        Thread.sleep(forTimeInterval: 3)
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Playback")).firstMatch.tap()
+        Thread.sleep(forTimeInterval: 3)
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Audio engine")).firstMatch
+        for _ in 0..<4 where !row.isHittable {
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 8)
+        }
+        shot("settings-playback-audio-engine", wait: 1)
+        dump("settings-playback")
+        XCTAssertTrue(row.exists, "Audio engine row")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Crossfade")).firstMatch.exists)
+        row.tap()
+        shot("audio-engine-dialog", wait: 2)
+        // Picks Advanced (the sheet applies the pick at once); the caller relaunches and reads app.log.
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Advanced")).firstMatch.tap()
+        shot("audio-engine-advanced", wait: 2)
+    }
+
     func testPlaylistFromHome() {
         Thread.sleep(forTimeInterval: 8)
         app.swipeUp()

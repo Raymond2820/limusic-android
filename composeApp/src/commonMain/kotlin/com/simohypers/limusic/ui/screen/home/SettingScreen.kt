@@ -166,7 +166,10 @@ import kotlinx.datetime.format.FormatStringsInDatetimeFormats
 import kotlinx.datetime.format.byUnicodePattern
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
+import com.simohypers.limusic.expect.audioFeatures
 import com.simohypers.limusic.expect.copyToClipboard
+import com.simohypers.limusic.expect.setStoredAdvancedAudioEngine
+import com.simohypers.limusic.expect.storedAdvancedAudioEngine
 import com.simohypers.limusic.ui.screen.other.FEATURE_FORM_URL
 import com.simohypers.limusic.ui.screen.other.bugFormUrl
 import com.simohypers.limusic.ui.screen.other.bugReportText
@@ -186,6 +189,10 @@ import limusic.composeapp.generated.resources.app_log_description
 import limusic.composeapp.generated.resources.app_name
 import limusic.composeapp.generated.resources.appearance_player
 import limusic.composeapp.generated.resources.audio
+import limusic.composeapp.generated.resources.audio_engine
+import limusic.composeapp.generated.resources.audio_engine_advanced
+import limusic.composeapp.generated.resources.audio_engine_restart_hint
+import limusic.composeapp.generated.resources.audio_engine_standard
 import limusic.composeapp.generated.resources.author
 import limusic.composeapp.generated.resources.auto_backup
 import limusic.composeapp.generated.resources.auto_backup_description
@@ -961,6 +968,7 @@ fun SettingScreen(
                         }
                     }
                     SettingsSection.PLAYBACK -> {
+                        val playerFeatures = remember { audioFeatures() }
                         SettingGroup(title = stringResource(Res.string.quality)) {
                             SettingItem(
                                 title = stringResource(Res.string.quality),
@@ -1168,12 +1176,55 @@ fun SettingScreen(
                                 }
                             }
                         }
+                        // iOS: AVPlayer (Standard) or the audio engine (Advanced), picked at launch.
+                        if (playerFeatures.engineChoice) {
+                            SettingGroup(title = stringResource(Res.string.audio)) {
+                                var advancedEngine by remember { mutableStateOf(storedAdvancedAudioEngine()) }
+                                val engineLabels =
+                                    listOf(
+                                        false to stringResource(Res.string.audio_engine_standard),
+                                        true to stringResource(Res.string.audio_engine_advanced),
+                                    )
+                                SettingItem(
+                                    title = stringResource(Res.string.audio_engine),
+                                    subtitle = stringResource(Res.string.audio_engine_restart_hint),
+                                    smallSubtitle = true,
+                                    navigates = true,
+                                    value = engineLabels.first { it.first == advancedEngine }.second,
+                                    onClick = {
+                                        viewModel.setAlertData(
+                                            SettingAlertState(
+                                                title = runBlocking { getString(Res.string.audio_engine) },
+                                                selectOne =
+                                                    SettingAlertState.SelectData(
+                                                        listSelect = engineLabels.map { (it.first == advancedEngine) to it.second },
+                                                    ),
+                                                confirm =
+                                                    runBlocking { getString(Res.string.change) } to { state ->
+                                                        val selected = state.selectOne?.getSelected()
+                                                        engineLabels.firstOrNull { it.second == selected }?.first?.let {
+                                                            setStoredAdvancedAudioEngine(it)
+                                                            advancedEngine = it
+                                                        }
+                                                    },
+                                                dismiss = runBlocking { getString(Res.string.cancel) },
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
+                        }
                         SettingGroup(title = null) {
                             // Under Playback rather than Audio because that whole group sits inside an
                             // Android-only branch — "Open system equalizer" is an Android feature — and this
                             // one is on both platforms: mpv's `af` chain on Desktop, an AudioProcessor in the
                             // Media3 sink on Android, driven from the same stored curve.
-                            AnimatedVisibility(visible = getPlatform() != Platform.Android || equalizerType != DataStoreManager.EQUALIZER_TYPE_SYSTEM) {
+                            // Hidden where the player ignores it (iOS on the Standard engine).
+                            AnimatedVisibility(
+                                visible =
+                                    playerFeatures.eq &&
+                                        (getPlatform() != Platform.Android || equalizerType != DataStoreManager.EQUALIZER_TYPE_SYSTEM),
+                            ) {
                                 Column {
                                     SettingItem(
                                         title = stringResource(Res.string.equalizer),
@@ -1201,58 +1252,60 @@ fun SettingScreen(
                                     switch = (killServiceOnExit to { viewModel.setKillServiceOnExit(it) }),
                                 )
                             }
-                            // Crossfade (all platforms)
-                            SettingItem(
-                                title = stringResource(Res.string.crossfade),
-                                subtitle =
-                                    if (castState.isRemote) {
-                                        stringResource(Res.string.not_available_while_casting)
-                                    } else {
-                                        stringResource(Res.string.crossfade_description)
-                                    },
-                                smallSubtitle = true,
-                                switch = (crossfadeEnabled to { viewModel.setCrossfadeEnabled(it) }),
-                                isEnable = !castState.isRemote,
-                            )
-                            AnimatedVisibility(visible = crossfadeEnabled) {
-                                Column {
-                                    SettingItem(
-                                        title = stringResource(Res.string.crossfade_duration),
-                                        subtitle = if (castState.isRemote) stringResource(Res.string.not_available_while_casting) else "",
-                                        navigates = true,
-                                        value = "${crossfadeDuration / 1000}s",
-                                        isEnable = !castState.isRemote,
-                                        onClick = {
-                                            viewModel.setAlertData(
-                                                SettingAlertState(
-                                                    title = runBlocking { getString(Res.string.crossfade_duration) },
-                                                    selectOne =
-                                                        SettingAlertState.SelectData(
-                                                            // 1-10 s, as on desktop.
-                                                            listSelect = (1..10).map { (crossfadeDuration == it * 1000) to "${it}s" },
-                                                        ),
-                                                    confirm =
-                                                        runBlocking { getString(Res.string.change) } to { state ->
-                                                            val seconds = state.selectOne?.getSelected()?.removeSuffix("s")?.toIntOrNull() ?: 5
-                                                            viewModel.setCrossfadeDuration(seconds * 1000)
-                                                        },
-                                                    dismiss = runBlocking { getString(Res.string.cancel) },
-                                                ),
-                                            )
+                            // Crossfade (where the player does it: not iOS on the Standard engine)
+                            if (playerFeatures.crossfade) {
+                                SettingItem(
+                                    title = stringResource(Res.string.crossfade),
+                                    subtitle =
+                                        if (castState.isRemote) {
+                                            stringResource(Res.string.not_available_while_casting)
+                                        } else {
+                                            stringResource(Res.string.crossfade_description)
                                         },
-                                    )
-                                    SettingItem(
-                                        title = stringResource(Res.string.crossfade_skip_album),
-                                        subtitle =
-                                            if (castState.isRemote) {
-                                                stringResource(Res.string.not_available_while_casting)
-                                            } else {
-                                                stringResource(Res.string.crossfade_skip_album_description)
+                                    smallSubtitle = true,
+                                    switch = (crossfadeEnabled to { viewModel.setCrossfadeEnabled(it) }),
+                                    isEnable = !castState.isRemote,
+                                )
+                                AnimatedVisibility(visible = crossfadeEnabled) {
+                                    Column {
+                                        SettingItem(
+                                            title = stringResource(Res.string.crossfade_duration),
+                                            subtitle = if (castState.isRemote) stringResource(Res.string.not_available_while_casting) else "",
+                                            navigates = true,
+                                            value = "${crossfadeDuration / 1000}s",
+                                            isEnable = !castState.isRemote,
+                                            onClick = {
+                                                viewModel.setAlertData(
+                                                    SettingAlertState(
+                                                        title = runBlocking { getString(Res.string.crossfade_duration) },
+                                                        selectOne =
+                                                            SettingAlertState.SelectData(
+                                                                // 1-10 s, as on desktop.
+                                                                listSelect = (1..10).map { (crossfadeDuration == it * 1000) to "${it}s" },
+                                                            ),
+                                                        confirm =
+                                                            runBlocking { getString(Res.string.change) } to { state ->
+                                                                val seconds = state.selectOne?.getSelected()?.removeSuffix("s")?.toIntOrNull() ?: 5
+                                                                viewModel.setCrossfadeDuration(seconds * 1000)
+                                                            },
+                                                        dismiss = runBlocking { getString(Res.string.cancel) },
+                                                    ),
+                                                )
                                             },
-                                        smallSubtitle = true,
-                                        switch = ((crossfadeSkipAlbum) to { viewModel.setCrossfadeSkipAlbum(it) }),
-                                        isEnable = !castState.isRemote,
-                                    )
+                                        )
+                                        SettingItem(
+                                            title = stringResource(Res.string.crossfade_skip_album),
+                                            subtitle =
+                                                if (castState.isRemote) {
+                                                    stringResource(Res.string.not_available_while_casting)
+                                                } else {
+                                                    stringResource(Res.string.crossfade_skip_album_description)
+                                                },
+                                            smallSubtitle = true,
+                                            switch = ((crossfadeSkipAlbum) to { viewModel.setCrossfadeSkipAlbum(it) }),
+                                            isEnable = !castState.isRemote,
+                                        )
+                                    }
                                 }
                             }
                         }

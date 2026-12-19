@@ -1,7 +1,5 @@
 package com.simohypers.limusic.ui.component
 
-import com.simohypers.limusic.Platform
-import com.simohypers.limusic.getPlatform
 import com.simohypers.limusic.expect.formatDecimal
 import com.simohypers.limusic.expect.formatGrouped
 
@@ -127,6 +125,7 @@ import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.utils.connectArtists
 import com.simohypers.limusic.domain.utils.toListName
+import com.simohypers.limusic.expect.audioFeatures
 import com.simohypers.limusic.expect.copyToClipboard
 import com.simohypers.limusic.expect.shareUrl
 import com.simohypers.limusic.extension.greyScale
@@ -1352,8 +1351,9 @@ fun PlaybackSpeedPitchBottomSheet(
                     // its rubberband filter. The control is still locked out while crossfade is on,
                     // handled by the caller: crossfade owns mpv's filter chain and the two would fight
                     // over it.
-                    // Hidden on iOS: AVPlayer has no independent pitch control, so the iOS player ignores it.
-                    if (getPlatform() != Platform.iOS) {
+                    // Hidden where the player ignores it: on iOS, AVPlayer (the Standard engine) has no
+                    // independent pitch control; the Advanced engine gets it in phase 7 (7.10).
+                    if (audioFeatures().pitch) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
