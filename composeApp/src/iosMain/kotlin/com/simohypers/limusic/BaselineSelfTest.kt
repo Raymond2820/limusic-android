@@ -1,17 +1,29 @@
 package com.simohypers.limusic
 
 import com.simohypers.limusic.common.Config
+import com.simohypers.limusic.data.mediaservice.AvPlayerAdapter
+import com.simohypers.limusic.data.mediaservice.engine.EnginePlayerAdapter
 import com.simohypers.limusic.data.mediaservice.engine.EngineProof
+import com.simohypers.limusic.data.mediaservice.engine.dropFromEngineCache
+import com.simohypers.limusic.data.mediaservice.streamRepositoryResolver
+import com.simohypers.limusic.domain.data.player.GenericMediaItem
+import com.simohypers.limusic.domain.data.player.GenericMediaMetadata
+import com.simohypers.limusic.domain.extension.now
+import com.simohypers.limusic.domain.extension.plusSeconds
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.mediaservice.handler.PlayerEvent
 import com.simohypers.limusic.domain.mediaservice.handler.PlaylistType
 import com.simohypers.limusic.domain.mediaservice.handler.QueueData
+import com.simohypers.limusic.domain.data.player.PlayerError
+import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerInterface
+import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerListener
 import com.simohypers.limusic.domain.repository.StreamRepository
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,12 +54,15 @@ private const val STEADY_SECONDS = 600L
 /**
  * Phase 7.2's baselines, on the iPhone in Release (docs/audio-engine.md, Performance targets).
  *
- * `LIMUSIC_SELFTEST_ENGINE_START=both|standard|proof[:n]` (default both, n = 10 songs each): cold
- * starts, each song once, never a downloaded one. Standard goes through the handler as a tap does
- * (saved format dropped first; tap → playing with the position past 0, polled every 5 ms); proof is
- * [EngineProof.start] (resolve, 256 KB head, open, first render). One uncounted resolve comes first
- * (PoToken mint, player JS), so the first song pays nothing the others don't. With both, the two take
- * turns and swap who goes first each round, so network changes hit both alike. Logs `Engine start: ...` per song and median and p90 per engine.
+ * `LIMUSIC_SELFTEST_ENGINE_START=<engines>[:n]` (default both, n = 10 songs each): cold starts, each song
+ * once, never a downloaded one, the saved format (and for Advanced the engine cache's copy) dropped first.
+ * Engines, comma-separated: `standard` (AvPlayerAdapter) and `advanced` (EnginePlayerAdapter), each its own
+ * player under no handler, set the item and play, timed until playing with the position past 0 (polled every
+ * 5 ms), so the two compare alike whichever engine the app launched with; `handler` is a tap through the
+ * handler on the launch's engine (7.2b's Standard numbers); `proof` is [EngineProof.start] (resolve, 256 KB
+ * head, open, first render). `both` = standard,advanced. One uncounted resolve comes first (PoToken mint,
+ * player JS), so the first song pays nothing the others don't. The engines take turns and the order rotates
+ * each round, so network changes hit them alike. Logs `Engine start: ...` per song and median and p90 per engine.
  *
  * `LIMUSIC_SELFTEST_STEADY=standard|proof[:seconds][:videoId]` (default 600 s of the first of
  * [STEADY_IDS] not downloaded, the same for both engines): plays one stream steadily for a time profile
@@ -72,14 +87,27 @@ private suspend fun startDelays(
     value: String,
 ) {
     val parts = value.split(':')
-    val which = parts[0].takeIf { it == "standard" || it == "proof" } ?: "both"
+    val known = listOf("standard", "advanced", "handler", "proof")
+    val engines =
+        parts[0]
+            .split(',')
+            .flatMap { if (it == "both") listOf("standard", "advanced") else listOf(it) }
+            .filter { it in known }
+            .distinct()
+            .ifEmpty { listOf("standard", "advanced") }
     val n = parts.getOrNull(1)?.toIntOrNull() ?: 10
-    val engines = if (which == "both") listOf("standard", "proof") else listOf(which)
     val ids = START_IDS.filterNot { EngineProof.isDownloaded(it) }
     if (ids.size < n * engines.size) Logger.w(TAG, "Engine start: only ${ids.size} songs not downloaded for ${n * engines.size} starts")
     val handler = koin.get<MediaPlayerHandler>()
     val streams = koin.get<StreamRepository>()
     val proof = EngineProof(streams, koin.get())
+    // The handler's player stays idle while the others play.
+    handler.onPlayerEvent(PlayerEvent.Stop)
+    val players =
+        engines.filter { it == "standard" || it == "advanced" }.associateWith {
+            val resolver = streamRepositoryResolver(streams, koin.get())
+            if (it == "advanced") EnginePlayerAdapter(resolver) else AvPlayerAdapter(resolver)
+        }
     val warmUp = TimeSource.Monotonic.markNow()
     val warmed = withTimeoutOrNull(60_000) { streams.getStream(koin.get(), WARM_UP_ID, isDownloading = false, isVideo = false).lastOrNull() }
     Logger.i(TAG, "Engine start: warm-up resolve ${if (warmed != null) "done" else "failed"} in ${warmUp.elapsedNow().inWholeMilliseconds} ms")
@@ -87,17 +115,19 @@ private suspend fun startDelays(
     val failed = engines.associateWith { mutableListOf<String>() }
     ids.take(n * engines.size).forEachIndexed { i, id ->
         val round = i / engines.size
-        val engine = (if (round % 2 == 0) engines else engines.reversed())[i % engines.size]
+        val engine = engines[(i + round) % engines.size]
         val ms =
             when (engine) {
-                "standard" -> standardStart(handler, streams, id)
-                else -> proof.start(id)
+                "handler" -> handlerStart(handler, streams, id)
+                "proof" -> proof.start(id)
+                else -> playerStart(players.getValue(engine), streams, id)
             }
         Logger.i(TAG, "Engine start: $engine ${round + 1}/$n $id ${ms?.let { "$it ms" } ?: "failed"}")
         if (ms != null) results.getValue(engine) += ms else failed.getValue(engine) += id
         delay(2_000)
     }
     proof.close()
+    players.values.forEach { it.release() }
     engines.forEach { engine ->
         val sorted = results.getValue(engine).sorted()
         Logger.i(
@@ -110,13 +140,48 @@ private suspend fun startDelays(
     Logger.i(TAG, "Engine start: ${if (ok) "PASS" else "FAIL (not every song started)"}")
 }
 
-/** Tap → playing on the Standard engine, through the handler the way the UI loads a song. */
-private suspend fun standardStart(
+/** Item set → playing on one engine's own player, with nothing cached. */
+private suspend fun playerStart(
+    player: MediaPlayerInterface,
+    streams: StreamRepository,
+    id: String,
+): Long? {
+    expireSavedFormat(streams, id)
+    dropFromEngineCache(id)
+    var failure: String? = null
+    val listener =
+        object : MediaPlayerListener {
+            override fun onPlayerError(error: PlayerError) {
+                if (player.currentMediaItem?.mediaId == id) failure = error.message
+            }
+        }
+    player.addListener(listener)
+    val mark = TimeSource.Monotonic.markNow()
+    player.setMediaItem(GenericMediaItem(id, id, GenericMediaMetadata(title = "Start $id")))
+    player.play()
+    val playing =
+        withTimeoutOrNull(30_000) {
+            while (!(player.currentMediaItem?.mediaId == id && player.isPlaying && player.currentPosition > 0)) {
+                if (failure != null) return@withTimeoutOrNull false
+                delay(5)
+            }
+            true
+        } == true
+    val ms = mark.elapsedNow().inWholeMilliseconds
+    player.stop()
+    player.removeListener(listener)
+    failure?.let { Logger.w(TAG, "Engine start: $id: $it") }
+    return ms.takeIf { playing }
+}
+
+/** Tap → playing on the launch's engine, through the handler the way the UI loads a song. */
+private suspend fun handlerStart(
     handler: MediaPlayerHandler,
     streams: StreamRepository,
     id: String,
 ): Long? {
-    streams.invalidateFormat(id)
+    expireSavedFormat(streams, id)
+    dropFromEngineCache(id)
     val track = selfTestTrack(id, "Start $id")
     val mark = TimeSource.Monotonic.markNow()
     handler.setQueueData(
@@ -158,7 +223,7 @@ private suspend fun steadyPlayback(
         "proof" -> EngineProof(koin.get(), koin.get()).run { steady(id, seconds).also { close() } }
         "standard" -> {
             val handler = koin.get<MediaPlayerHandler>()
-            koin.get<StreamRepository>().invalidateFormat(id)
+            expireSavedFormat(koin.get(), id)
             val track = selfTestTrack(id, "Steady $id")
             handler.setQueueData(
                 QueueData.Data(
@@ -185,6 +250,17 @@ private suspend fun steadyPlayback(
         }
         else -> Logger.w(TAG, "Steady: unknown engine '$engine' (standard or proof)")
     }
+}
+
+/**
+ * Makes a song's next resolve a fresh one: its saved URL expires. Not `invalidateFormat`, which also keeps
+ * WEB_REMIX away from the video for 30 minutes (it means "this stream just failed").
+ */
+internal suspend fun expireSavedFormat(
+    streams: StreamRepository,
+    id: String,
+) {
+    streams.getNewFormat(id).firstOrNull()?.let { streams.insertNewFormat(it.copy(expiredTime = now().plusSeconds(-1))) }
 }
 
 private fun percentile(

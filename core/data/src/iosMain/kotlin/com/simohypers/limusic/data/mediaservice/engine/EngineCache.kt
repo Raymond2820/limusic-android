@@ -131,3 +131,6 @@ internal class EngineCache(
         }
     }
 }
+
+/** Drops one song from the engine cache, so its next play starts cold (self-tests). */
+fun dropFromEngineCache(videoId: String) = EngineCache.shared.delete(videoId)

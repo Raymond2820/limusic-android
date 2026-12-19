@@ -1,11 +1,13 @@
 package com.simohypers.limusic.data.mediaservice.engine
 
 import com.simohypers.limusic.common.MERGING_DATA_TYPE
+import com.simohypers.limusic.data.mediaservice.urlDuration
 import com.simohypers.limusic.data.download.DownloadFiles
 import com.simohypers.limusic.data.mediaservice.PlaybackAudioSession
 import com.simohypers.limusic.data.mediaservice.StreamUrlResolver
 import com.simohypers.limusic.domain.data.player.GenericMediaItem
 import com.simohypers.limusic.domain.data.player.GenericPlaybackParameters
+import com.simohypers.limusic.domain.data.player.LiveStreamRegistry
 import com.simohypers.limusic.domain.data.player.PlayerConstants
 import com.simohypers.limusic.domain.data.player.PlayerError
 import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerInterface
@@ -43,7 +45,10 @@ private const val TAG = "Engine"
  * the file's own once complete; the song ends when its last frame has been played back, at the file's real end.
  * Running dry (the fetch behind playback) reads BUFFERING until the next fragment lands.
  *
- * 7.4a: no StreamDeck (HLS/live is reported as an error), no EQ, pitch, crossfade or prefetch yet.
+ * Live broadcasts and HLS audio fallbacks play on a [StreamDeck] (AVPlayer, effects off) instead, while the engine
+ * stops; the same queue, state and errors apply.
+ *
+ * 7.4: no EQ, pitch, crossfade or prefetch yet.
  */
 @OptIn(ExperimentalForeignApi::class)
 class EnginePlayerAdapter(
@@ -63,6 +68,10 @@ class EnginePlayerAdapter(
     private val cache = EngineCache.shared
     private val graph = AudioGraph()
     private val deck = Deck(graph) { onDeckChange() }
+    private val stream = StreamDeck { onStreamChange() }
+
+    // The current song plays on [stream] (HLS/live), not on [deck].
+    private var onStream = false
     private val queue = EngineQueue()
 
     // Set when an interruption (a call, Siri, another app) paused us while playing.
@@ -133,6 +142,12 @@ class EnginePlayerAdapter(
     override fun seekTo(positionMs: Long) {
         val target = positionMs.coerceAtLeast(0)
         ended = false
+        if (onStream) {
+            stream.seek(target)
+            listeners.forEach { it.onSeeked(target) }
+            poll()
+            return
+        }
         if (!deck.hasSource) {
             pendingSeekMs = target
             if (loadedItem == null && currentMediaItem != null) load()
@@ -272,10 +287,16 @@ class EnginePlayerAdapter(
     // Playback state
 
     override val isPlaying: Boolean
-        get() = playWhenReady && deck.hasSource && !deck.dry && !deck.ended && !ended && graph.running
+        get() =
+            if (onStream) {
+                playWhenReady && stream.isPlaying && !ended
+            } else {
+                playWhenReady && deck.hasSource && !deck.dry && !deck.ended && !ended && graph.running
+            }
 
     override val currentPosition: Long
         get() {
+            if (onStream) return stream.positionMs().let { ms -> duration.takeIf { it > 0 }?.let(ms::coerceAtMost) ?: ms }
             if (!deck.hasSource) return pendingSeekMs
             val ms = deck.msFor(deck.positionFrames())
             val total = duration
@@ -286,12 +307,14 @@ class EnginePlayerAdapter(
         get() =
             when {
                 lengthMs > 0 -> lengthMs
+                onStream -> stream.durationMs().takeIf { it > 0 } ?: TIME_UNSET
                 deck.complete -> deck.msFor(deck.playableFrames)
                 else -> TIME_UNSET
             }
 
     override val bufferedPosition: Long
         get() {
+            if (onStream) return stream.bufferedMs().let { ms -> duration.takeIf { it > 0 }?.let(ms::coerceAtMost) ?: ms }
             if (!deck.hasSource) return 0
             val end = deck.msFor(deck.playableFrames)
             val total = duration
@@ -339,14 +362,17 @@ class EnginePlayerAdapter(
                 audioSession.activate()
                 if (ended) {
                     ended = false
-                    deck.seek(0)
+                    if (onStream) stream.seek(0) else deck.seek(0)
                 }
                 if (loadedItem == null && currentMediaItem != null) load()
-                if (!deck.play()) {
+                if (onStream) {
+                    stream.play()
+                } else if (!deck.play()) {
                     reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_AUDIO_TRACK_INIT_FAILED", "The audio engine would not start")
                 }
             } else {
                 deck.pause()
+                stream.pause()
             }
             poll()
         }
@@ -386,6 +412,7 @@ class EnginePlayerAdapter(
         unload()
         listeners.clear()
         scope.cancel()
+        stream.clear()
         graph.stop()
         audioSession.release()
         http.close()
@@ -393,13 +420,19 @@ class EnginePlayerAdapter(
 
     /** The engine's view of the current song, for self-tests and logs. */
     fun diagnostics(): String =
-        "engine: ${source?.origin ?: "no source"}, playable ${deck.msFor(deck.playableFrames)} ms" +
-            "${if (deck.complete) " (complete)" else ""}, dry ${deck.dry}, ended ${deck.ended}, running ${graph.running}"
+        if (onStream) {
+            "engine: stream deck (HLS/live), position ${stream.positionMs()} ms, buffered ${stream.bufferedMs()} ms, " +
+                "duration ${stream.durationMs()} ms, waiting ${stream.waiting}, ended ${stream.ended}, engine running ${graph.running}"
+        } else {
+            "engine: ${source?.origin ?: "no source"}, playable ${deck.msFor(deck.playableFrames)} ms" +
+                "${if (deck.complete) " (complete)" else ""}, dry ${deck.dry}, ended ${deck.ended}, running ${graph.running}"
+        }
 
     // Internals
 
     private fun applyVolume() {
         graph.outputVolume = volume * sleepFadeFactor
+        stream.volume = volume * sleepFadeFactor
     }
 
     private fun moveTo(
@@ -434,6 +467,8 @@ class EnginePlayerAdapter(
         pendingSeekMs = 0
         startLogged = true
         deck.clear()
+        stream.clear()
+        onStream = false
         poll()
     }
 
@@ -446,6 +481,8 @@ class EnginePlayerAdapter(
         val videoId = item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
         loadJob?.cancel()
         deck.clear()
+        stream.clear()
+        onStream = false
         loadedItem = item
         source = null
         failed = false
@@ -478,8 +515,8 @@ class EnginePlayerAdapter(
                         reportError(ERROR_NO_STREAM, "ERROR_CODE_IO_FILE_NOT_FOUND", "No stream for ${item.mediaId}")
                         return@launch
                     }
-                    picked is Picked.Unsupported -> {
-                        reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED", "HLS/live not on the engine yet (${item.mediaId})")
+                    picked is Picked.Playlist -> {
+                        playOnStreamDeck(item, picked.url, retry)
                         return@launch
                     }
                 }
@@ -502,7 +539,10 @@ class EnginePlayerAdapter(
             val source: TrackSource,
         ) : Picked
 
-        data object Unsupported : Picked
+        /** HLS (a live broadcast or an HLS audio fallback): the [StreamDeck]'s. */
+        class Playlist(
+            val url: String,
+        ) : Picked
     }
 
     private suspend fun pickSource(
@@ -521,7 +561,7 @@ class EnginePlayerAdapter(
             val path = NSURL.URLWithString(url)?.path ?: return null
             return Picked.Source(TrackSource.Local(videoId, path, "downloaded file", DownloadFiles.lengthMsOf(path)))
         }
-        if (isManifestUrl(url)) return Picked.Unsupported
+        if (isManifestUrl(url)) return Picked.Playlist(url)
         return Picked.Source(
             TrackSource.Stream(videoId, url, fetcher, cache) {
                 // RangeFetcher asks once after a 403/410: a fresh resolve (the resolver's retry invalidates the format).
@@ -529,6 +569,49 @@ class EnginePlayerAdapter(
                 resolver.resolve(item, retry = true) ?: error("no stream for $videoId on renew")
             },
         )
+    }
+
+    /** Hands an HLS playlist to the [StreamDeck]; the engine stops while it plays. */
+    private fun playOnStreamDeck(
+        item: GenericMediaItem,
+        url: String,
+        retry: Boolean,
+    ) {
+        val videoId = item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
+        val live = LiveStreamRegistry.isLive(videoId)
+        lengthMs = urlDuration(url)
+        graph.stop()
+        if (!stream.load(url, if (live) 0 else pendingSeekMs, playWhenReady)) {
+            reportError(ERROR_NO_STREAM, "ERROR_CODE_IO_FILE_NOT_FOUND", "Bad playlist URL for ${item.mediaId}")
+            return
+        }
+        onStream = true
+        pendingSeekMs = 0
+        firstFileMs = startMark.elapsedNow().inWholeMilliseconds
+        firstFileKb = 0
+        applyVolume()
+        Logger.i(TAG, "loading ${item.mediaId}${if (retry) " (retry)" else ""}, stream deck (${if (live) "live" else "HLS"}), resolve $resolveMs ms")
+        poll()
+    }
+
+    private fun onStreamChange() {
+        if (!onStream || loadedItem == null) return
+        if (stream.ended && !ended) onItemEnded("end of playlist")
+        poll()
+    }
+
+    /** As [onSourceFailed]: one retry from a fresh resolve, then an error. */
+    private fun onStreamFailed(message: String) {
+        val item = loadedItem ?: return
+        Logger.e(TAG, "playback failed for ${item.mediaId} on the stream deck: $message")
+        if (!retried) {
+            retried = true
+            val live = LiveStreamRegistry.isLive(item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO))
+            pendingSeekMs = if (live) 0 else stream.positionMs()
+            load(retry = true)
+            return
+        }
+        reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_IO_BAD_HTTP_STATUS", message)
     }
 
     private fun onFile(
@@ -583,7 +666,7 @@ class EnginePlayerAdapter(
         if (ended) return
         Logger.i(TAG, "ended ${loadedItem?.mediaId} at $currentPosition ms ($why)")
         if (repeatMode == PlayerConstants.REPEAT_MODE_ONE) {
-            deck.seek(0)
+            if (onStream) stream.seek(0) else deck.seek(0)
             listeners.forEach { it.onMediaItemTransition(currentMediaItem, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_REPEAT) }
             return
         }
@@ -604,6 +687,8 @@ class EnginePlayerAdapter(
         Logger.e(TAG, message)
         loadJob?.cancel()
         deck.clear()
+        stream.clear()
+        onStream = false
         failed = true
         poll()
         val error = PlayerError(errorCode = code, errorCodeName = codeName, message = message)
@@ -622,11 +707,13 @@ class EnginePlayerAdapter(
         when {
             ended -> PlayerConstants.STATE_ENDED
             loadedItem == null || failed -> PlayerConstants.STATE_IDLE
+            onStream -> if (stream.waiting) PlayerConstants.STATE_BUFFERING else PlayerConstants.STATE_READY
             !deck.hasSource || deck.dry -> PlayerConstants.STATE_BUFFERING
             else -> PlayerConstants.STATE_READY
         }
 
     private fun poll() {
+        if (onStream) stream.failure?.let { return onStreamFailed(it) }
         val state = computeState()
         if (state != lastState) {
             lastState = state
@@ -647,7 +734,7 @@ class EnginePlayerAdapter(
             Logger.i(
                 TAG,
                 "engine start ${loadedItem?.mediaId}: resolve $resolveMs ms, first file $firstFileMs ms ($firstFileKb KB), " +
-                    "first render ≤ ${startMark.elapsedNow().inWholeMilliseconds} ms, ${source?.origin}",
+                    "first render ≤ ${startMark.elapsedNow().inWholeMilliseconds} ms, ${source?.origin ?: if (onStream) "stream deck" else null}",
             )
         }
     }
