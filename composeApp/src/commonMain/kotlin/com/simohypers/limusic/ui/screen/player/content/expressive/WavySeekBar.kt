@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -132,6 +133,12 @@ fun WavySeekBar(
             trackColor = trackColor,
             // No wave on the empty part of the track, and none at progress 0.
             amplitude = { p -> if (p > 0f) targetAmplitude else 0f },
+            // The node runs its wave-offset animation whenever waveSpeed > 0, whatever the
+            // amplitude: a paused, flat bar still asked for a frame every vsync and kept the whole
+            // player redrawing at 120 fps (7.2c). Setting waveSpeed to 0 cancels that animation.
+            // The wave stops sliding as it flattens, which a flat line doesn't show.
+            wavelength = WavyProgressIndicatorDefaults.LinearDeterminateWavelength,
+            waveSpeed = if (targetAmplitude > 0f) WavyProgressIndicatorDefaults.LinearDeterminateWavelength else 0.dp,
             modifier =
                 Modifier
                     .fillMaxWidth()

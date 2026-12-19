@@ -562,20 +562,6 @@ internal fun ImmersiveTimesRow(
         // row and shoving the transport below it. Holding both keeps the height fixed. The
         // cross-fade looks identical — alpha is what fadeIn/fadeOut animated anyway.
         Box(contentAlignment = Alignment.Center) {
-            // Sweep head for the "Crossfading" shimmer, 0..1. Runs UNCONDITIONALLY — put behind the
-            // crossfade check it would restart from zero every time the label appears, which is the
-            // same reason the other two styles declare it outside their own visibility gate.
-            val sweepTransition = rememberInfiniteTransition(label = "immersiveCrossfadeSweep")
-            val crossfadeSweep by sweepTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec =
-                    infiniteRepeatable(
-                        animation = tween(3200, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart,
-                    ),
-                label = "immersiveSweepHead",
-            )
             val quality = state.audioQualityLabel
             val crossfadeLabelAlpha by animateFloatAsState(
                 targetValue = if (state.timelineState.isCrossfading) 1f else 0f,
@@ -586,29 +572,12 @@ internal fun ImmersiveTimesRow(
                 label = "immersiveQualityLabelAlpha",
             )
             Box(modifier = Modifier.alpha(crossfadeLabelAlpha)) {
-                // Identical treatment to Classic and M3 Expressive: a highlight swept through the
-                // glyphs with a text brush — no overlay, no clipping.
-                val shimmerSpan = 140f
-                val shimmerHead = crossfadeSweep * (shimmerSpan * 3f) - shimmerSpan
-                val labelColor = typography.times.color
-                Text(
-                    text = stringResource(Res.string.crossfading),
-                    style =
-                        typography.times.copy(
-                            brush =
-                                Brush.horizontalGradient(
-                                    0f to labelColor.copy(alpha = 0.45f),
-                                    // The sweep head is PURE white, not the resting label colour — that
-                                    // colour is an adaptive grey, and a grey gleam reads as no gleam.
-                                    0.5f to Color.White,
-                                    1f to labelColor.copy(alpha = 0.45f),
-                                    startX = shimmerHead,
-                                    endX = shimmerHead + shimmerSpan,
-                                    tileMode = TileMode.Clamp,
-                                ),
-                        ),
-                    textAlign = TextAlign.Center,
-                )
+                if (crossfadeLabelAlpha > 0f) {
+                    ImmersiveCrossfadingLabel(typography)
+                } else {
+                    // Unseen, it only holds the slot's height: no sweep, so no frame is asked for.
+                    Text(text = stringResource(Res.string.crossfading), style = typography.times, textAlign = TextAlign.Center)
+                }
             }
             // The quality line: a small headphones glyph ahead of the stream's own figures,
             // bare on the page and dimmer than the times either side of it. The figures change
@@ -1053,4 +1022,47 @@ internal fun ImmersiveBottomCluster(
                 ),
         )
     }
+}
+
+/**
+ * The "Crossfading" label with its shimmer. Composed only while the label shows, so its infinite
+ * sweep stops with it: declared outside, it asked for a frame every vsync and recomposed the label
+ * each frame even with no crossfade (7.2c). The sweep restarts from zero each time the label appears.
+ */
+@Composable
+private fun ImmersiveCrossfadingLabel(typography: ImmersiveTypography) {
+    val sweepTransition = rememberInfiniteTransition(label = "immersiveCrossfadeSweep")
+    val crossfadeSweep by sweepTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec =
+            infiniteRepeatable(
+                animation = tween(3200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+        label = "immersiveSweepHead",
+    )
+    // Identical treatment to Classic and M3 Expressive: a highlight swept through the
+    // glyphs with a text brush — no overlay, no clipping.
+    val shimmerSpan = 140f
+    val shimmerHead = crossfadeSweep * (shimmerSpan * 3f) - shimmerSpan
+    val labelColor = typography.times.color
+    Text(
+        text = stringResource(Res.string.crossfading),
+        style =
+            typography.times.copy(
+                brush =
+                    Brush.horizontalGradient(
+                        0f to labelColor.copy(alpha = 0.45f),
+                        // The sweep head is PURE white, not the resting label colour — that
+                        // colour is an adaptive grey, and a grey gleam reads as no gleam.
+                        0.5f to Color.White,
+                        1f to labelColor.copy(alpha = 0.45f),
+                        startX = shimmerHead,
+                        endX = shimmerHead + shimmerSpan,
+                        tileMode = TileMode.Clamp,
+                    ),
+            ),
+        textAlign = TextAlign.Center,
+    )
 }
