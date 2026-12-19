@@ -159,7 +159,7 @@ If the file isn't fragmented MP4 (no `moof` after the header), the engine falls 
 **Prefetch of the next song:**
 
 - After the current song has played 30 s, or as soon as fewer than 60 s remain: resolve the next item (the URL lands in the format table, as today).
-- When fewer than `max(45 s, crossfade + 15 s)` remain: fetch its first chunk (256 KB) and open it. Everything else is fetched once it is current. A song skipped after a few seconds then costs ≤ 1 MB, not a whole file.
+- When fewer than `max(45 s, crossfade + 15 s)` remain and the current song is all on disk: fetch its first chunk (256 KB, moved up to the next fragment end once `sidx` gives the ends) and open it. Everything else is fetched once it is current. A song skipped after a few seconds then costs ≤ 1 MB, not a whole file.
 - Gapless/crossfade only happens when the next item's head is open in time. Otherwise the current one ends and the next loads cold, as Android does.
 - In the background: the fetches run while audio plays, so the app is awake. **The engine is never stopped between songs while `playWhenReady`**: it renders silence during a cold load. Otherwise iOS may suspend the app in the gap and auto-advance would die on the lock screen. That's the one thing AVPlayer did for us implicitly.
 

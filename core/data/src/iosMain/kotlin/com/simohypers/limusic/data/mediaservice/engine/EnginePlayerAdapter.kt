@@ -67,7 +67,10 @@ private const val TAG = "Engine"
  * reschedules from the frame last heard and plays again only if it was playing; headphones out still pauses
  * (PlaybackAudioSession's `onOutputLost`).
  *
- * No EQ, pitch, crossfade or prefetch yet.
+ * Prefetch (7.8a): [NextPrefetch] resolves the next song and fetches its head while this one plays, so it starts from
+ * disk; the network bytes of each song are logged when it leaves the deck (`bytes <id>: …`, P8).
+ *
+ * No EQ, pitch, crossfade or gapless join yet.
  */
 @OptIn(ExperimentalForeignApi::class)
 class EnginePlayerAdapter(
@@ -88,6 +91,7 @@ class EnginePlayerAdapter(
     private val graph = AudioGraph { rebuilt -> onEngineReset(rebuilt) }
     private val deck = Deck(graph) { onDeckChange() }
     private val stream = StreamDeck { onStreamChange() }
+    private val prefetch = NextPrefetch(resolver, fetcher, cache, scope)
 
     // The current song plays on [stream] (HLS/live), not on [deck].
     private var onStream = false
@@ -133,6 +137,10 @@ class EnginePlayerAdapter(
     private var startFrameMs = 0L
     private var startLogged = true
 
+    // Network bytes of the loaded song from earlier sources (a retry) and its prefetched head, for the per-song log.
+    private var songBytes = 0L
+    private var songHead: ProgressiveFetch? = null
+
     private var lastState = PlayerConstants.STATE_IDLE
     private var lastPlaying = false
     private var lastLoading = false
@@ -158,6 +166,7 @@ class EnginePlayerAdapter(
 
     override fun stop() {
         playWhenReady = false
+        prefetch.drop()
         unload()
         graph.stop()
         audioSession.deactivate()
@@ -436,6 +445,7 @@ class EnginePlayerAdapter(
     }
 
     override fun release() {
+        prefetch.drop()
         unload()
         listeners.clear()
         scope.cancel()
@@ -457,6 +467,22 @@ class EnginePlayerAdapter(
 
     /** The engine's I/O is running (for self-tests). */
     val engineRunning: Boolean get() = graph.running
+
+    /** The next song's id once the prefetch has its URL (or cached file), and once its head is on disk (self-tests). */
+    val prefetchResolvedId: String? get() = prefetch.resolvedId
+    val prefetchHeadId: String? get() = prefetch.headId
+
+    /** The last start of a song, as the `engine start` line logs it (self-tests). */
+    class StartInfo(
+        val mediaId: String,
+        val resolveMs: Long,
+        val firstFileMs: Long,
+        val firstFileKb: Long,
+        val origin: String,
+    )
+
+    var lastStart: StartInfo? = null
+        private set
 
     /** What iOS does around the engine, for self-tests (`EngineSessionSelfTest`); posted as iOS posts them. */
     enum class SimulatedEvent { INTERRUPTION_BEGAN, INTERRUPTION_ENDED, CONFIGURATION_CHANGE, OUTPUT_LOST, MEDIA_SERVICES_RESET }
@@ -575,6 +601,7 @@ class EnginePlayerAdapter(
 
     /** Drops the current song from the deck; the playlist and its index stay, and so does the engine. */
     private fun unload() {
+        logSongBytes()
         loadJob?.cancel()
         loadJob = null
         loadedItem = null
@@ -585,6 +612,8 @@ class EnginePlayerAdapter(
         lengthMs = 0
         pendingSeekMs = 0
         startLogged = true
+        songBytes = 0
+        songHead = null
         deck.clear()
         stream.clear()
         onStream = false
@@ -602,6 +631,14 @@ class EnginePlayerAdapter(
         deck.clear()
         stream.clear()
         onStream = false
+        if (loadedItem?.mediaId != item.mediaId) {
+            songBytes = 0
+            songHead = null
+        }
+        songBytes += source?.fetchedBytes ?: 0
+        // Taken before the poll below, which moves the prefetch on to the song after this one.
+        val handed = if (retry) null else prefetch.handOver(videoId)
+        if (handed?.head != null) songHead = handed.head
         loadedItem = item
         source = null
         failed = false
@@ -618,7 +655,7 @@ class EnginePlayerAdapter(
             scope.launch {
                 val picked =
                     try {
-                        pickSource(item, videoId, retry)
+                        pickSource(item, videoId, retry, handed?.url)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -642,7 +679,12 @@ class EnginePlayerAdapter(
                 val src = (picked as Picked.Source).source
                 source = src
                 lengthMs = src.lengthMs
-                Logger.i(TAG, "loading ${item.mediaId}${if (retry) " (retry)" else ""}, ${src.origin}, dur $lengthMs ms, resolve $resolveMs ms")
+                val head = if (src is TrackSource.Stream) cache.sizeOf(cache.part(videoId)) else 0
+                Logger.i(
+                    TAG,
+                    "loading ${item.mediaId}${if (retry) " (retry)" else ""}, ${src.origin}, dur $lengthMs ms, resolve $resolveMs ms" +
+                        if (head > 0) ", ${head / 1024} KB on disk" else "",
+                )
                 try {
                     src.deliver { file, complete -> onFile(item, src, file, complete) }
                 } catch (e: CancellationException) {
@@ -668,6 +710,7 @@ class EnginePlayerAdapter(
         item: GenericMediaItem,
         videoId: String,
         retry: Boolean,
+        prefetchedUrl: String?,
     ): Picked? {
         if (!retry) {
             cache.finishedFile(videoId)?.let { file ->
@@ -675,7 +718,7 @@ class EnginePlayerAdapter(
                 return Picked.Source(TrackSource.Local(videoId, file.toString(), "engine cache", cache.lengthMs(videoId)))
             }
         }
-        val url = resolver.resolve(item, retry) ?: return null
+        val url = prefetchedUrl ?: resolver.resolve(item, retry) ?: return null
         if (url.startsWith("file:")) {
             val path = NSURL.URLWithString(url)?.path ?: return null
             return Picked.Source(TrackSource.Local(videoId, path, "downloaded file", DownloadFiles.lengthMsOf(path)))
@@ -843,6 +886,10 @@ class EnginePlayerAdapter(
         val playing = isPlaying
         // Keeps the frame last heard fresh: an engine that iOS stops reports no render time any more.
         if (playing && !onStream) deck.positionFrames()
+        // Only once the current song is loaded: while one is being swapped, the queue's next isn't its next yet.
+        if (loadedItem != null && loadedItem?.mediaId == queue.current?.mediaId) {
+            prefetch.update(nextItem(), playing, currentPosition, duration, onStream || deck.complete)
+        }
         if (playing != lastPlaying) {
             lastPlaying = playing
             listeners.forEach { it.onIsPlayingChanged(playing) }
@@ -856,12 +903,36 @@ class EnginePlayerAdapter(
             startLogged = true
             // Only a buffer the engine rendered counts for the launch canary, not the stream deck's AVPlayer.
             if (!onStream) AudioEngineChoice.engineRendered()
+            val origin = source?.origin ?: if (onStream) "stream deck" else "none"
+            lastStart = StartInfo(loadedItem?.mediaId.orEmpty(), resolveMs, firstFileMs, firstFileKb, origin)
             Logger.i(
                 TAG,
                 "engine start ${loadedItem?.mediaId}: resolve $resolveMs ms, first file $firstFileMs ms ($firstFileKb KB), " +
                     "first render ≤ ${startMark.elapsedNow().inWholeMilliseconds} ms, ${source?.origin ?: if (onStream) "stream deck" else null}",
             )
         }
+    }
+
+    /** What plays after the loaded song, for the prefetch: none on repeat-one or when it's the same song again. */
+    private fun nextItem(): GenericMediaItem? {
+        if (repeatMode == PlayerConstants.REPEAT_MODE_ONE || loadedItem == null) return null
+        return queue.next()?.let(queue.items::getOrNull)?.takeIf { it.mediaId != loadedItem?.mediaId }
+    }
+
+    /** The per-song network log line (P8), as the song leaves the deck. HLS on the stream deck is AVPlayer's to count. */
+    private fun logSongBytes() {
+        val item = loadedItem ?: return
+        if (onStream) return
+        val src = source
+        val head = songHead?.received?.value ?: 0
+        if (src == null && songBytes == 0L && head == 0L) return
+        val total = songBytes + head + (src?.fetchedBytes ?: 0)
+        val played = if (deck.hasSource) currentPosition else 0
+        Logger.i(
+            TAG,
+            "bytes ${item.mediaId}: ${total / 1024} KB over the network (head prefetched ${head / 1024} KB), " +
+                "played to $played of ${duration.coerceAtLeast(0)} ms, ${src?.origin ?: "not loaded"}",
+        )
     }
 
     private fun notifyTimeline() {

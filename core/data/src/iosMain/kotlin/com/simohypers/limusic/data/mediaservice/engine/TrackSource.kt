@@ -30,6 +30,9 @@ internal sealed class TrackSource(
     /** Bytes openable so far, for the log. */
     open val playableBytes: Long get() = 0
 
+    /** Bytes this source had over the network (the per-song log, P8). */
+    open val fetchedBytes: Long get() = 0
+
     /**
      * Calls [onFile] (on the caller's thread, the main one) with the song as far as it opens, the last call with
      * `complete = true`, and returns then. Throws [OpenFailed] when the file won't open, or the fetch's error.
@@ -61,10 +64,12 @@ internal sealed class TrackSource(
         override val lengthMs = urlDuration(url)
         private val fetch = ProgressiveFetch(id, fetcher, cache)
         override val playableBytes: Long get() = fetch.progress.value.playableBytes
+        override val fetchedBytes: Long get() = fetch.received.value
 
         override suspend fun deliver(onFile: (AVAudioFile, Boolean) -> Unit) =
             coroutineScope {
-                // A fetch of the same song from an earlier load may still be writing its .part: let it stop first.
+                // A fetch of the same song from an earlier load (or its prefetched head) may still be writing its
+                // .part: let it stop first; what it wrote stays and is gone on from.
                 running.remove(id)?.cancelAndJoin()
                 var failure: Throwable? = null
                 val job =
@@ -117,8 +122,8 @@ internal sealed class TrackSource(
             return file.takeIf { cache.sizeOf(path) == p.playableBytes }
         }
 
-        private companion object {
-            // Fetches in flight by song, main thread only.
+        companion object {
+            // Fetches in flight by song (a load's or a prefetched head's), main thread only.
             val running = HashMap<String, Job>()
         }
     }

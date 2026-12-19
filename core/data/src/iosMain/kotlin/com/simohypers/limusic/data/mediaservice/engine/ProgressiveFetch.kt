@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okio.Path
 import okio.use
+import kotlin.concurrent.AtomicLong
 
 /**
  * Fills `Caches/engine/<id>.part` from a stream URL by the chunk plan ([ChunkPlan]), through [RangeFetcher], so
@@ -37,6 +38,9 @@ internal class ProgressiveFetch(
     private val _progress = MutableStateFlow(Progress())
     val progress: StateFlow<Progress> = _progress.asStateFlow()
 
+    /** Bytes this fetch has had over the network, heads included (for the per-song log, P8). Any thread. */
+    val received = AtomicLong(0)
+
     /**
      * Fetches what is missing from [url] ([renew] gives a fresh one after a 403/410) and returns the complete
      * file. Errors are [RangeFetcher]'s; the `.part` stays for the next try.
@@ -50,7 +54,7 @@ internal class ProgressiveFetch(
                 _progress.value = Progress(cache.sizeOf(file), 0, cache.sizeOf(file), complete = true, fragmented = null)
                 return@withContext file
             }
-            val part = AlignedPart(cache, id) { publish(it) }
+            val part = AlignedPart(cache, id, { received.addAndGet(it.toLong()) }) { publish(it) }
             publish(part)
             // A part from before already has its head: go on with the larger chunks.
             val firstStep = if (part.position > 0) 1 else 0
@@ -62,13 +66,55 @@ internal class ProgressiveFetch(
                     renew = renew,
                     chunkEnd = { position, step, total -> ChunkPlan.end(position, step + firstStep, total, part.plannedEnds) },
                 )
-            part.finish()
-            cache.finish(id, urlDuration(finalUrl))
-            val file = cache.audio(id)
-            _progress.value = Progress(part.written, part.fragments, part.written, complete = true, fragmented = part.fragmented)
-            Logger.i(TAG, "$id fetched, ${part.written / 1024} KB, ${part.fragments} fragments")
-            file
+            complete(part, finalUrl)
         }
+
+    /**
+     * The next song's head (docs/audio-engine.md, Prefetch): only the first chunk into the `.part`, so that [run]
+     * opens it at once when the song becomes current and goes on with the larger chunks. A head already on disk
+     * asks nothing; a file no longer than the head is finished as [run] would.
+     */
+    suspend fun head(
+        url: String,
+        renew: suspend () -> String,
+    ): Progress =
+        withContext(Dispatchers.IO) {
+            cache.finishedFile(id)?.let { file ->
+                return@withContext Progress(cache.sizeOf(file), 0, cache.sizeOf(file), complete = true, fragmented = null)
+            }
+            val part = AlignedPart(cache, id, { received.addAndGet(it.toLong()) }) { publish(it) }
+            if (part.position == 0L) {
+                // 256 KB, moved up to the fragment end after it once `sidx` (in the first answer) gives the ends:
+                // a torn last fragment would only be dropped and fetched again.
+                val stopAt = { part.plannedEnds.firstOrNull { it >= ChunkPlan.HEAD_BYTES } ?: ChunkPlan.HEAD_BYTES }
+                val finalUrl =
+                    fetcher.fetch(
+                        id = id,
+                        url = url,
+                        target = part,
+                        renew = renew,
+                        chunkEnd = { position, step, total -> minOf(ChunkPlan.end(position, step, total, part.plannedEnds), stopAt() - 1) },
+                        until = stopAt,
+                    )
+                val total = part.total
+                if (total != null && part.position >= total) {
+                    complete(part, finalUrl)
+                    return@withContext _progress.value
+                }
+            }
+            Progress(part.playable, part.fragments, part.total, complete = false, fragmented = part.fragmented)
+        }
+
+    private fun complete(
+        part: AlignedPart,
+        finalUrl: String,
+    ): Path {
+        part.finish()
+        cache.finish(id, urlDuration(finalUrl))
+        _progress.value = Progress(part.written, part.fragments, part.written, complete = true, fragmented = part.fragmented)
+        Logger.i(TAG, "$id fetched, ${part.written / 1024} KB, ${part.fragments} fragments")
+        return cache.audio(id)
+    }
 
     private fun publish(part: AlignedPart) {
         _progress.value = Progress(part.playable, part.fragments, part.total, complete = false, fragmented = part.fragmented)
@@ -104,11 +150,13 @@ internal object ChunkPlan {
 
 /**
  * The [RangeTarget] behind [ProgressiveFetch]: holds what arrived in memory and appends it to the `.part` only up
- * to the end of the last complete fragment, so the file on disk always opens. [onWritten] runs after each append.
+ * to the end of the last complete fragment, so the file on disk always opens. [onReceived] counts the bytes that
+ * arrive, [onWritten] runs after each append.
  */
 internal class AlignedPart(
     private val cache: EngineCache,
     private val id: String,
+    private val onReceived: (Int) -> Unit = {},
     private val onWritten: (AlignedPart) -> Unit = {},
 ) : RangeTarget {
     private var walker = Mp4Fragments()
@@ -159,6 +207,7 @@ internal class AlignedPart(
         bytes: ByteArray,
         count: Int,
     ) {
+        onReceived(count)
         if (pendingSize + count > pending.size) pending = pending.copyOf(maxOf(pending.size * 2, pendingSize + count))
         bytes.copyInto(pending, pendingSize, 0, count)
         pendingSize += count

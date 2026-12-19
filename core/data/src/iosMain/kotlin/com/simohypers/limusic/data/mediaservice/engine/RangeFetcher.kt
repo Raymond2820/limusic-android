@@ -47,6 +47,8 @@ internal class RangeFetcher(
      * Fetches [id] from [url] into [target] until the file's end, and returns the URL that finished it.
      * [renew] gives a fresh URL after a 403/410 (once). [chunkEnd] gives the last byte of the next request
      * from (position, number of chunks answered so far, total if known); it may pass the file's end.
+     * [until] stops once that many bytes are held (a prefetched head), the file unfinished; asked again after each
+     * answer, so it can move as the file's layout becomes known.
      */
     suspend fun fetch(
         id: String,
@@ -55,6 +57,7 @@ internal class RangeFetcher(
         renew: suspend () -> String,
         chunkEnd: (position: Long, step: Int, total: Long?) -> Long,
         onProgress: (position: Long, total: Long) -> Unit = { _, _ -> },
+        until: (() -> Long)? = null,
     ): String {
         var url = url
         var renewed = false
@@ -62,7 +65,7 @@ internal class RangeFetcher(
         var position = target.position
         var attempt = 0
         var step = 0
-        while (total == null || position < total) {
+        while ((total == null || position < total) && (until == null || position < until())) {
             val last = chunkEnd(position, step, total)
             val end = total?.let { minOf(last, it - 1) } ?: last
             val start = position
