@@ -12,7 +12,7 @@ Keep it short: move finished tasks to the Log as one line, keep only the last 10
 
 ## Next up
 
-7.3 RangeFetcher, Mp4Fragments, ProgressiveFetch, EngineCache (iosTest + download self-tests in the simulator).
+7.2c Paused full player redraws at 120 fps (composeApp; re-measure P9 on the iPhone).
 
 ## Tasks
 
@@ -28,6 +28,8 @@ Design: `docs/audio-engine.md` (approach A, AVAudioEngine on local files filled 
 - [x] 7.2a Baseline tools (split from 7.2: the measuring needs the user at the iPhone): `scripts/cpu-by-process.sh`, `LIMUSIC_SELFTEST_ENGINE_START` and `LIMUSIC_SELFTEST_STEADY` (`BaselineSelfTest.kt`, `EngineProof.start`/`steady`); docs/ios-notes.md "Baselines (7.2a)".
 - [x] 7.2b Baselines and the energy gate, on the iPhone, Release (needs the user at the phone): Release build signed for the device (4.9 method), installed. Standard: P1 (`LIMUSIC_SELFTEST_STEADY=standard`, user locks the phone, then `scripts/cpu-by-process.sh --record 60` × 3), P5 (user opens the Classic player with word-synced lyrics, 20 s, 4.9's recording with GPU), P9 (user pauses, 60 s in front), start delay `LIMUSIC_SELFTEST_ENGINE_START=both` on Wi-Fi and on cellular (Wi-Fi off, phone on the USB cable so devicectl still reaches it). The 7.1 proof graph: P1 (`LIMUSIC_SELFTEST_STEADY=proof`, same song) and its start delay (from the same `both` run). Numbers into `docs/audio-engine.md` (Measurements). First check that Release writes the `Engine start`/`Steady` lines to app.log (file logging is on in Startup.kt for every build), and that xctrace lists the iPhone as online (it showed it offline on 2026-12-18 while devicectl saw it).
   Done when: numbers written; P1 for the bare engine within target (else stop and decide with the user, risk R1); start-delay targets met (else add a task to shrink the first request).
+- [ ] 7.2c Paused full player redraws at full rate (found in 7.2b P9): paused on the Classic player in front, the app renders 120 frames/s and uses 20.5 s/min CPU. Find the animation or state that keeps the frame clock running while paused (Compose recomposition/frame counters, the 4.9 method), stop it while paused, and check M3 Expressive, Immersive and the mini player too. composeApp only; Android gets the same fix if it has the same cause.
+  Done when: P9 re-measured on the iPhone, Release (`scripts/gpu-by-process.sh`, 60 s paused in front): the app's frames/s near 0 and CPU well under today's 20.5 s/min; playback, the seek bar and lyrics still update as soon as play resumes; checks as for every phase 7 task plus `:composeApp:testAndroidHostTest`.
 - [ ] 7.3 `RangeFetcher` out of `IosDownloadHandler.fetch` (same behaviour), `Mp4Fragments`, `ProgressiveFetch` (chunk plan) and `EngineCache` (Caches/engine, LRU 100 MB).
   Done when: `:data:iosSimulatorArm64Test` (new iosTest: fragment walk on fixture bytes, chunk plan, LRU) passes; DownloadSelfTest and DownloadTwinSelfTest still PASS in the simulator.
 - [ ] 7.4 `EnginePlayerAdapter` core: `EngineQueue` (copy of AvPlayerAdapter's queue logic), one deck, `TrackSource` (download / cache / growing .part), play/pause/seek/stop, state/loading/playing poll, end at the real end, BUFFERING when running dry, 403/410 renew, retry without the cached file, errors 2004/2005; `StreamDeck` for HLS/live; picked in Loader.ios.kt by `LIMUSIC_ENGINE=advanced` only (no UI yet).
@@ -89,7 +91,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 - iOS `isSeparableScript` / `isLeftToRight` (composeApp iosMain TextUnicode.ios.kt) approximate java's UnicodeScript / Bidi with code point ranges.
 - Pre-existing, not from the port: the Skip silence setting reaches no player on Android (`MediaServiceHandlerImpl` reads `skipSilent` into a field it never uses; nothing sets `skipSilenceEnabled`). Found while planning phase 7; not fixed on this branch.
-- Paused full player redraws at full rate (found in 7.2b P9, Standard, Release on the iPhone): paused on the Classic player in front, the app renders 120 frames/s (GPU 40% busy) and uses 20.5 s/min CPU, steady over the whole minute; playing with lyrics is 11.1 s per 20 s. Not looked into yet (an animation that keeps running while paused); Android may have it too (shared composeApp). Not a phase 7 task yet.
+- Paused full player redraws at full rate (found in 7.2b P9, Standard, Release on the iPhone): paused on the Classic player in front, the app renders 120 frames/s (GPU 40% busy) and uses 20.5 s/min CPU, steady over the whole minute; playing with lyrics is 11.1 s per 20 s. Not looked into yet (an animation that keeps running while paused); Android may have it too (shared composeApp). Task 7.2c.
 - Pre-existing, not from the port: `:composeApp:testAndroidHostTest` has 1 failing test, AppearanceTest (expected DEFAULT, was TOKYO_NIGHT); fails on 64223cb3 too.
 
 - composeApp iOS actuals (composeApp/src/iosMain/...), 1.10. Real: getPlatform, deviceSummary, copyToClipboard, openUrl, Bitmap encode/decode (Skia), getScreenSizeInfo, KeepScreenOn, getPackageName, getFileDir (Application Support), readPickedFile (okio path), pickedFileName, deleteFontFile.
