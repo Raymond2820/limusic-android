@@ -13,6 +13,10 @@
 # The counted set is CPU_PROCESSES (a regex on the process name), by default the app and the media daemons
 # that exist on some iOS versions: Limusic, mediaplaybackd, audiomxd, mediaserverd. The top others are listed
 # too, so a cost that moved somewhere else shows up.
+#
+# WINDOW=<from>:<to> (seconds from the trace's start) counts only the samples in that span, so one long
+# recording started while the phone is unlocked can be cut into runs after the lock (xctrace can't start
+# a recording on a locked iPhone, 7.2b).
 set -euo pipefail
 
 if [[ "${1:-}" == "--record" ]]; then
@@ -33,13 +37,14 @@ xcrun xctrace export --input "$trace" --xpath '/trace-toc/run[@number="1"]/data/
   > "$tmp/thermal.xml" 2>/dev/null || true
 xcrun xctrace export --input "$trace" --toc > "$tmp/toc.xml"
 
-CPU_PROCESSES="${CPU_PROCESSES:-^(Limusic|mediaplaybackd|audiomxd|mediaserverd)$}" \
+WINDOW="${WINDOW:-}" CPU_PROCESSES="${CPU_PROCESSES:-^(Limusic|mediaplaybackd|audiomxd|mediaserverd)$}" \
   python3 -I - "$tmp/tp.xml" "$tmp/thermal.xml" "$tmp/toc.xml" <<'PY'
 import os, re, sys
 import xml.etree.ElementTree as ET
 
 tp, thermal, toc = sys.argv[1:4]
 counted = re.compile(os.environ["CPU_PROCESSES"])
+window = [float(x) * 1e9 for x in os.environ["WINDOW"].split(":")] if os.environ["WINDOW"] else None
 
 # Rows dedupe repeated values: the first one carries id= and fmt=, later ones only ref=.
 fmt, text = {}, {}
@@ -50,6 +55,12 @@ for _, el in ET.iterparse(tp, events=("end",)):
         text[el.get("id")] = el.text or ""
     if el.tag != "row":
         continue
+    if window:
+        t = el.find("sample-time")
+        ts = int(text.get(t.get("id") or t.get("ref"), "0") or 0) if t is not None else -1
+        if not window[0] <= ts < window[1]:
+            el.clear()
+            continue
     proc = el.find("process")
     weight = el.find("weight")
     if proc is not None and weight is not None:
@@ -65,6 +76,9 @@ try:
 except ET.ParseError:
     pass
 
+if window:
+    duration = (window[1] - window[0]) / 1e9
+
 def short(p):  # "Limusic (1234)" -> "Limusic"
     return re.sub(r" \(\d+\)$", "", p)
 
@@ -74,7 +88,7 @@ for p, ns in per_process.items():
 
 counted_ns = sum(ns for p, ns in total.items() if counted.search(p))
 per_min = lambda ns: f"{ns / 1e9 / duration * 60:.2f} s/min" if duration else "?"
-print(f"trace: {duration:.1f} s" if duration else "trace: duration unknown")
+print((f"window {os.environ['WINDOW']}: " if window else "trace: ") + (f"{duration:.1f} s" if duration else "duration unknown"))
 print(f"{'process':32} {'CPU s':>8} {'per min':>12}")
 for p, ns in sorted(total.items(), key=lambda kv: -kv[1]):
     if counted.search(p):
