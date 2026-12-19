@@ -12,30 +12,49 @@ import platform.AVFAudio.AVAudioFile
 import platform.AVFAudio.AVAudioFormat
 import platform.AVFAudio.AVAudioPlayerNode
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionPortDescription
+import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
+import platform.AVFAudio.currentRoute
 import platform.Foundation.NSError
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
+import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
 private const val TAG = "Engine"
 
 /**
- * Owns the `AVAudioEngine`. For now (7.4a) the graph is decks → main mixer → output; the EQ, time-pitch, per-deck
- * gain and limiter of docs/audio-engine.md (Architecture) come with 7.9–7.12, rebuilds after configuration changes
- * with 7.6. Main thread only.
+ * Owns the `AVAudioEngine`. For now the graph is decks → main mixer → output; the EQ, time-pitch, per-deck gain and
+ * limiter of docs/audio-engine.md (Architecture) come with 7.9–7.12.
+ *
+ * iOS stops the engine on its own when the route or the output format changes
+ * (`AVAudioEngineConfigurationChangeNotification`) and leaves it dead after a media services reset. [onReset] is
+ * called after both, once the graph is connected again ([rebuild] makes a new engine, so the decks need new nodes):
+ * the decks reschedule from the frame last heard. Main thread only.
  */
 @OptIn(ExperimentalForeignApi::class)
-internal class AudioGraph {
-    val engine = AVAudioEngine()
+internal class AudioGraph(
+    private val onReset: (rebuilt: Boolean) -> Unit,
+) {
+    var engine = AVAudioEngine()
+        private set
+    private var configObserver: NSObjectProtocol? = null
 
     /** `volume × sleepFadeFactor`, on the main mixer: the decks' own volumes belong to the crossfade. */
-    var outputVolume: Float
-        get() = engine.mainMixerNode.outputVolume
+    var outputVolume: Float = 1f
         set(value) {
+            field = value
             engine.mainMixerNode.outputVolume = value
         }
 
     val running: Boolean get() = engine.isRunning()
+
+    init {
+        observe()
+    }
 
     fun attach(
         node: AVAudioPlayerNode,
@@ -59,12 +78,68 @@ internal class AudioGraph {
         engine.prepare()
         AudioEngineChoice.engineStarting()
         val ok = call("engine start") { engine.startAndReturnError(it) }
-        if (ok) Logger.i(TAG, "engine started")
+        if (ok) Logger.i(TAG, "engine started, output ${outputDescription()}")
         return ok && engine.isRunning()
+    }
+
+    /** Stops the I/O cycle but keeps the graph ready (the player paused for a while: no audio work while paused). */
+    fun pause() {
+        if (!engine.isRunning()) return
+        engine.pause()
+        Logger.i(TAG, "engine paused (player idle)")
     }
 
     fun stop() {
         if (engine.isRunning()) engine.stop()
+    }
+
+    /** After a media services reset: the old engine is gone, so a new one with the same settings. */
+    fun rebuild() {
+        Logger.w(TAG, "engine rebuilt (media services reset)")
+        forget()
+        runCatching { engine.stop() }
+        engine = AVAudioEngine()
+        engine.mainMixerNode.outputVolume = outputVolume
+        observe()
+        onReset(true)
+    }
+
+    fun release() {
+        forget()
+        stop()
+    }
+
+    /** The current route's outputs and the engine's output rate, for the log. */
+    fun outputDescription(): String {
+        val ports =
+            AVAudioSession.sharedInstance().currentRoute.outputs
+                .mapNotNull { (it as? AVAudioSessionPortDescription)?.portType }
+                .joinToString("+")
+                .ifEmpty { "none" }
+        val rate = engine.outputNode.outputFormatForBus(0u).sampleRate.toInt()
+        return "$ports $rate Hz"
+    }
+
+    private fun observe() {
+        configObserver =
+            NSNotificationCenter.defaultCenter.addObserverForName(
+                AVAudioEngineConfigurationChangeNotification,
+                engine,
+                NSOperationQueue.mainQueue,
+            ) { _ -> onConfigurationChange() }
+    }
+
+    private fun forget() {
+        configObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        configObserver = null
+    }
+
+    /** iOS has stopped the engine: the output changed (headphones, AirPods, sample rate). */
+    private fun onConfigurationChange() {
+        Logger.i(TAG, "engine configuration changed, running ${engine.isRunning()}, output now ${outputDescription()}")
+        stop()
+        engine.connect(engine.mainMixerNode, to = engine.outputNode, format = null)
+        onReset(false)
     }
 }
 
@@ -83,7 +158,7 @@ internal class Deck(
     private val graph: AudioGraph,
     private val onChange: () -> Unit,
 ) {
-    private val node = AVAudioPlayerNode()
+    private var node = AVAudioPlayerNode()
     private var format: AVAudioFormat = AVAudioFormat(standardFormatWithSampleRate = 44_100.0, channels = 2u)
     private var file: AVAudioFile? = null
     private var generation = 0
@@ -148,13 +223,35 @@ internal class Deck(
         restartAt(frame.coerceAtLeast(0))
     }
 
-    /** Plays when there is something to play; false when the engine would not start. */
+    /**
+     * Plays when there is something to play; false when the engine would not start. An engine that stopped under
+     * the node (paused while idle, an interruption, a route change) starts again from the frame last heard.
+     */
     fun play(): Boolean {
         wantPlaying = true
         if (file == null || ended || dry) return true
-        if (!graph.ensureRunning()) return false
+        if (!graph.running) {
+            if (!graph.ensureRunning()) return false
+            restartAt(lastPosition)
+            return true
+        }
         node.play()
         return true
+    }
+
+    /**
+     * The graph was reset under the deck ([AudioGraph.onReset]): connects again (a new node when the engine is new)
+     * and reschedules from the frame last heard, without playing; [play] resumes.
+     */
+    fun reattach(rebuilt: Boolean) {
+        if (rebuilt) {
+            generation++
+            node = AVAudioPlayerNode()
+            graph.attach(node, format)
+        } else {
+            graph.connect(node, format)
+        }
+        if (file != null) restartAt(lastPosition, play = false)
     }
 
     fun pause() {
@@ -195,7 +292,10 @@ internal class Deck(
     }
 
     /** Player time 0 at [frame]: schedules from there and plays if asked to. The node is stopped. */
-    private fun restartAt(frame: Long) {
+    private fun restartAt(
+        frame: Long,
+        play: Boolean = wantPlaying,
+    ) {
         stopNode()
         base = frame
         scheduledEnd = frame
@@ -209,7 +309,7 @@ internal class Deck(
             return
         }
         scheduleMore()
-        if (wantPlaying && !dry && graph.ensureRunning()) node.play()
+        if (play && !dry && graph.ensureRunning()) node.play()
     }
 
     private fun scheduleMore() {

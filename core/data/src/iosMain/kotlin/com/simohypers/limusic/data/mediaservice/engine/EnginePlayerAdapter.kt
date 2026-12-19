@@ -28,7 +28,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.AVAudioFile
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionInterruptionNotification
+import platform.AVFAudio.AVAudioSessionInterruptionOptionKey
+import platform.AVFAudio.AVAudioSessionInterruptionOptionShouldResume
+import platform.AVFAudio.AVAudioSessionInterruptionTypeBegan
+import platform.AVFAudio.AVAudioSessionInterruptionTypeEnded
+import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
+import platform.AVFAudio.AVAudioSessionMediaServicesWereResetNotification
+import platform.AVFAudio.AVAudioSessionRouteChangeNotification
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
 import platform.Foundation.NSURL
 import kotlin.time.TimeSource
 
@@ -48,7 +62,12 @@ private const val TAG = "Engine"
  * Live broadcasts and HLS audio fallbacks play on a [StreamDeck] (AVPlayer, effects off) instead, while the engine
  * stops; the same queue, state and errors apply.
  *
- * 7.4: no EQ, pitch, crossfade or prefetch yet.
+ * Session and system (7.6): the engine runs between songs while playing and is paused a second after playback
+ * stops. When it stops under us (an interruption, a route or format change) or dies (media services reset), the deck
+ * reschedules from the frame last heard and plays again only if it was playing; headphones out still pauses
+ * (PlaybackAudioSession's `onOutputLost`).
+ *
+ * No EQ, pitch, crossfade or prefetch yet.
  */
 @OptIn(ExperimentalForeignApi::class)
 class EnginePlayerAdapter(
@@ -66,7 +85,7 @@ class EnginePlayerAdapter(
         }
     private val fetcher = RangeFetcher(http, TAG)
     private val cache = EngineCache.shared
-    private val graph = AudioGraph()
+    private val graph = AudioGraph { rebuilt -> onEngineReset(rebuilt) }
     private val deck = Deck(graph) { onDeckChange() }
     private val stream = StreamDeck { onStreamChange() }
 
@@ -90,7 +109,12 @@ class EnginePlayerAdapter(
                 if (resume) playWhenReady = true
             },
             onOutputLost = { playWhenReady = false },
+            onMediaServicesReset = { onMediaServicesReset() },
         )
+
+    // Pauses the engine a second after playback stopped; resumes the deck after a route change has settled.
+    private var idleJob: Job? = null
+    private var resumeJob: Job? = null
 
     private var loadJob: Job? = null
     private var loadedItem: GenericMediaItem? = null
@@ -359,6 +383,7 @@ class EnginePlayerAdapter(
             field = value
             if (value) {
                 resumeAfterInterruption = false
+                idleJob?.cancel()
                 audioSession.activate()
                 if (ended) {
                     ended = false
@@ -371,8 +396,10 @@ class EnginePlayerAdapter(
                     reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_AUDIO_TRACK_INIT_FAILED", "The audio engine would not start")
                 }
             } else {
+                resumeJob?.cancel()
                 deck.pause()
                 stream.pause()
+                scheduleEngineIdle()
             }
             poll()
         }
@@ -413,7 +440,7 @@ class EnginePlayerAdapter(
         listeners.clear()
         scope.cancel()
         stream.clear()
-        graph.stop()
+        graph.release()
         audioSession.release()
         http.close()
     }
@@ -428,7 +455,99 @@ class EnginePlayerAdapter(
                 "${if (deck.complete) " (complete)" else ""}, dry ${deck.dry}, ended ${deck.ended}, running ${graph.running}"
         }
 
+    /** The engine's I/O is running (for self-tests). */
+    val engineRunning: Boolean get() = graph.running
+
+    /** What iOS does around the engine, for self-tests (`EngineSessionSelfTest`); posted as iOS posts them. */
+    enum class SimulatedEvent { INTERRUPTION_BEGAN, INTERRUPTION_ENDED, CONFIGURATION_CHANGE, OUTPUT_LOST, MEDIA_SERVICES_RESET }
+
+    fun simulate(event: SimulatedEvent) {
+        val center = NSNotificationCenter.defaultCenter
+        val session = AVAudioSession.sharedInstance()
+        Logger.i(TAG, "simulated $event")
+        when (event) {
+            SimulatedEvent.INTERRUPTION_BEGAN -> {
+                graph.stop()
+                center.postNotificationName(
+                    AVAudioSessionInterruptionNotification,
+                    session,
+                    mapOf<Any?, Any?>(AVAudioSessionInterruptionTypeKey to NSNumber(unsignedLong = AVAudioSessionInterruptionTypeBegan)),
+                )
+            }
+            SimulatedEvent.INTERRUPTION_ENDED ->
+                center.postNotificationName(
+                    AVAudioSessionInterruptionNotification,
+                    session,
+                    mapOf<Any?, Any?>(
+                        AVAudioSessionInterruptionTypeKey to NSNumber(unsignedLong = AVAudioSessionInterruptionTypeEnded),
+                        AVAudioSessionInterruptionOptionKey to NSNumber(unsignedLong = AVAudioSessionInterruptionOptionShouldResume),
+                    ),
+                )
+            SimulatedEvent.CONFIGURATION_CHANGE -> {
+                graph.stop()
+                center.postNotificationName(AVAudioEngineConfigurationChangeNotification, graph.engine)
+            }
+            SimulatedEvent.OUTPUT_LOST ->
+                center.postNotificationName(
+                    AVAudioSessionRouteChangeNotification,
+                    session,
+                    mapOf<Any?, Any?>(
+                        AVAudioSessionRouteChangeReasonKey to NSNumber(unsignedLong = AVAudioSessionRouteChangeReasonOldDeviceUnavailable),
+                    ),
+                )
+            SimulatedEvent.MEDIA_SERVICES_RESET -> center.postNotificationName(AVAudioSessionMediaServicesWereResetNotification, session)
+        }
+    }
+
     // Internals
+
+    /** Nothing to play for a second: pause the engine so a paused app has no audio I/O (AVPlayer costs nothing then). */
+    private fun scheduleEngineIdle() {
+        idleJob?.cancel()
+        idleJob =
+            scope.launch {
+                delay(ENGINE_IDLE_MS)
+                if (!playWhenReady || ended || failed) graph.pause()
+            }
+    }
+
+    /**
+     * The graph was connected again after iOS stopped the engine (route or format change) or rebuilt it (media
+     * services reset): the deck has rescheduled from the frame last heard. Playing resumes after a short wait, so
+     * that headphones pulled out (whose route change pauses us) don't play a moment on the speaker.
+     */
+    private fun onEngineReset(rebuilt: Boolean) {
+        deck.reattach(rebuilt)
+        applyVolume()
+        resumeJob?.cancel()
+        if (onStream) return
+        resumeJob =
+            scope.launch {
+                delay(ROUTE_SETTLE_MS)
+                if (playWhenReady && !ended && !failed) {
+                    audioSession.activate()
+                    if (!deck.play()) {
+                        reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_AUDIO_TRACK_INIT_FAILED", "The audio engine would not start")
+                        return@launch
+                    }
+                }
+                poll()
+            }
+        poll()
+    }
+
+    /** mediaserverd restarted: a new engine (and a new AVPlayer for the stream deck), same song, same place. */
+    private fun onMediaServicesReset() {
+        graph.rebuild()
+        if (onStream && loadedItem != null) {
+            val live = LiveStreamRegistry.isLive(loadedItem!!.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO))
+            pendingSeekMs = if (live) 0 else stream.positionMs()
+            stream.rebuild()
+            applyVolume()
+            if (playWhenReady) audioSession.activate()
+            load()
+        }
+    }
 
     private fun applyVolume() {
         graph.outputVolume = volume * sleepFadeFactor
@@ -675,6 +794,7 @@ class EnginePlayerAdapter(
             moveTo(next, 0, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO, force = true)
         } else {
             ended = true
+            scheduleEngineIdle()
             poll()
         }
     }
@@ -690,6 +810,7 @@ class EnginePlayerAdapter(
         stream.clear()
         onStream = false
         failed = true
+        scheduleEngineIdle()
         poll()
         val error = PlayerError(errorCode = code, errorCodeName = codeName, message = message)
         listeners.forEach { it.onPlayerError(error) }
@@ -720,6 +841,8 @@ class EnginePlayerAdapter(
             listeners.forEach { it.onPlaybackStateChanged(state) }
         }
         val playing = isPlaying
+        // Keeps the frame last heard fresh: an engine that iOS stops reports no render time any more.
+        if (playing && !onStream) deck.positionFrames()
         if (playing != lastPlaying) {
             lastPlaying = playing
             listeners.forEach { it.onIsPlayingChanged(playing) }
@@ -748,6 +871,8 @@ class EnginePlayerAdapter(
 
     private companion object {
         const val SEEK_STEP_MS = 10_000L
+        const val ENGINE_IDLE_MS = 1_000L
+        const val ROUTE_SETTLE_MS = 250L
         const val PREVIOUS_THRESHOLD_MS = 3_000L
 
         // Media3's C.TIME_UNSET, which shared code checks for.

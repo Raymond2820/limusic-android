@@ -48,7 +48,7 @@ private const val TAG = "Engine"
 internal class StreamDeck(
     private val onChange: () -> Unit,
 ) {
-    private val player = AVPlayer().apply { automaticallyWaitsToMinimizeStalling = true }
+    private var player = newPlayer()
     private var observers: List<NSObjectProtocol> = emptyList()
     private var wantPlaying = false
     private var failedToEnd: String? = null
@@ -115,6 +115,15 @@ internal class StreamDeck(
         player.seekToTime(time, toleranceBefore = kCMTimeZero.readValue(), toleranceAfter = kCMTimeZero.readValue())
         if (wantPlaying) player.playImmediatelyAtRate(1f)
     }
+
+    /** After a media services reset the player is dead: drops the item and makes a new one. */
+    fun rebuild() {
+        clear()
+        val volume = player.volume
+        player = newPlayer().also { it.volume = volume }
+    }
+
+    private fun newPlayer() = AVPlayer().apply { automaticallyWaitsToMinimizeStalling = true }
 
     /** Drops the item. */
     fun clear() {

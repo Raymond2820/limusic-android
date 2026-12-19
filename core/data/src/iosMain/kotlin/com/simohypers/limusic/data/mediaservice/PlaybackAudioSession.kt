@@ -44,6 +44,8 @@ internal class PlaybackAudioSession(
     private val onInterruptionEnded: (shouldResume: Boolean) -> Unit,
     /** Headphones were unplugged or a Bluetooth device went away: pause, like Android's becoming noisy. */
     private val onOutputLost: () -> Unit,
+    /** mediaserverd restarted; called after the session is set up again. Players built on it must be made anew. */
+    private val onMediaServicesReset: () -> Unit = {},
 ) {
     private val session = AVAudioSession.sharedInstance()
     private var active = false
@@ -62,6 +64,7 @@ internal class PlaybackAudioSession(
                     Logger.w(TAG, "media services were reset")
                     active = false
                     configure()
+                    onMediaServicesReset()
                 },
             )
     }
