@@ -220,7 +220,7 @@ So `currentPosition` reports the heard position:
 heard = renderedSourceFrames/sr − (deck.outputPresentationLatency + session.ioBufferDuration) × speed
 ```
 
-`AVAudioNode.outputPresentationLatency` (iOS 13+) covers the units downstream and the output, including Bluetooth. In 7.7 the components are logged on speaker, wired and AirPods, and the session's `outputLatency` is the fallback when the property reads 0. Clamped at ≥ 0, never below the last seek target.
+`AVAudioNode.outputPresentationLatency` (iOS 13+) covers the units downstream and the output, including Bluetooth. In 7.7 the components are logged on speaker, wired and AirPods, and the session's `outputLatency` is the fallback when the property reads 0. Clamped at ≥ 0, never below the last seek target. Done in 7.7a (`Deck.positionFrames`, read again once a second because some output switches post no configuration change); the per-route values come with 7.7b.
 
 Checks: lyrics by ear against Standard on the same song (speaker and AirPods); lock-screen position against the app; Listen Together position (uses the same value).
 

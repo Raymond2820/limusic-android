@@ -15,7 +15,9 @@ import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionPortDescription
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
+import platform.AVFAudio.IOBufferDuration
 import platform.AVFAudio.currentRoute
+import platform.AVFAudio.outputLatency
 import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
@@ -23,8 +25,13 @@ import platform.Foundation.NSURL
 import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
+import kotlin.math.abs
+import kotlin.math.roundToLong
+import kotlin.time.TimeSource
 
 private const val TAG = "Engine"
+private const val LATENCY_REFRESH_MS = 1_000L
+private const val LATENCY_LOG_STEP_MS = 5L
 
 /**
  * Owns the `AVAudioEngine`. For now the graph is decks → main mixer → output; the EQ, time-pitch, per-deck gain and
@@ -158,6 +165,9 @@ internal class Deck(
     private val graph: AudioGraph,
     private val onChange: () -> Unit,
 ) {
+    /** Source frames per output frame (time-pitch, 7.10): the latency downstream counts in source frames at this rate. */
+    var rate: Double = 1.0
+
     private var node = AVAudioPlayerNode()
     private var format: AVAudioFormat = AVAudioFormat(standardFormatWithSampleRate = 44_100.0, channels = 2u)
     private var file: AVAudioFile? = null
@@ -168,6 +178,11 @@ internal class Deck(
     private var scheduledEnd = 0L
     private var lastPosition = 0L
     private var wantPlaying = false
+
+    // Rendered → heard, in seconds of output, read again at most once a second and after every reset.
+    private var latency = 0.0
+    private var latencyMark: TimeSource.Monotonic.ValueTimeMark? = null
+    private var loggedLatencyMs = -1L
 
     /** The file holds the whole song. */
     var complete = false
@@ -251,6 +266,7 @@ internal class Deck(
         } else {
             graph.connect(node, format)
         }
+        latencyMark = null
         if (file != null) restartAt(lastPosition, play = false)
     }
 
@@ -272,14 +288,47 @@ internal class Deck(
         lastPosition = 0
     }
 
+    /**
+     * The frame being heard: the node's rendered frame less what is still on its way to the ear
+     * (docs/audio-engine.md, Lyrics sync and latency). Never before the last seek target, never past what was
+     * scheduled; a node that ran dry still counts time, so the heard frame catches up with the end of its data.
+     */
     fun positionFrames(): Long {
         if (file == null) return lastPosition
         val nodeTime = node.lastRenderTime ?: return lastPosition
         val playerTime = node.playerTimeForNodeTime(nodeTime) ?: return lastPosition
         if (!playerTime.sampleTimeValid || playerTime.sampleTime < 0) return lastPosition
-        // A node that ran dry still counts time: stop at what was scheduled.
-        lastPosition = (base + playerTime.sampleTime).coerceAtMost(scheduledEnd).coerceAtLeast(base)
+        val behind = (heardLatency() * rate * sampleRate).roundToLong()
+        lastPosition = (base + playerTime.sampleTime - behind).coerceAtMost(scheduledEnd).coerceAtLeast(base)
         return lastPosition
+    }
+
+    /**
+     * Seconds from the node's render to the ear: the node's `outputPresentationLatency` (the units downstream and
+     * the output, Bluetooth included) plus the I/O buffer; the session's `outputLatency` when the node reads 0.
+     * Logged with its parts whenever it moves by 5 ms or more (a new route).
+     */
+    private fun heardLatency(): Double {
+        latencyMark?.let { if (it.elapsedNow().inWholeMilliseconds < LATENCY_REFRESH_MS) return latency }
+        latencyMark = TimeSource.Monotonic.markNow()
+        val session = AVAudioSession.sharedInstance()
+        val nodeLatency = node.outputPresentationLatency
+        val sessionOutput = session.outputLatency
+        val io = session.IOBufferDuration
+        val fromNode = nodeLatency > 0
+        latency = ((if (fromNode) nodeLatency else sessionOutput) + io).coerceAtLeast(0.0)
+        val ms = (latency * 1000).roundToLong()
+        if (loggedLatencyMs < 0 || abs(ms - loggedLatencyMs) >= LATENCY_LOG_STEP_MS) {
+            loggedLatencyMs = ms
+            Logger.i(
+                TAG,
+                "heard latency $ms ms (${if (fromNode) "node" else "session output"} + I/O buffer): " +
+                    "node ${(nodeLatency * 1000).roundToLong()} ms, output node ${(graph.engine.outputNode.presentationLatency * 1000).roundToLong()} ms, " +
+                    "session output ${(sessionOutput * 1000).roundToLong()} ms, I/O buffer ${(io * 1000).roundToLong()} ms, " +
+                    "rate $rate, route ${graph.outputDescription()}",
+            )
+        }
+        return latency
     }
 
     fun framesFor(ms: Long): Long = (ms * sampleRate / 1000).toLong()
