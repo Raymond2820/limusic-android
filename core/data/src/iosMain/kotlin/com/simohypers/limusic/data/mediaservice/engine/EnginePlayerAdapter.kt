@@ -148,6 +148,10 @@ class EnginePlayerAdapter(
     private var songBytes = 0L
     private var songHead: ProgressiveFetch? = null
 
+    /** The last per-song `bytes` line: the song and its network bytes, for self-tests (P8). */
+    var lastSongBytes: Pair<String, Long>? = null
+        private set
+
     // Gapless: the next song queued on the deck, the open of its file in flight, a next refused (another format).
     private var gaplessFor: String? = null
     private var gaplessReady: NextPrefetch.Ready? = null
@@ -1099,6 +1103,7 @@ class EnginePlayerAdapter(
         if (src == null && songBytes == 0L && head == 0L) return
         val total = songBytes + head + (src?.fetchedBytes ?: 0)
         val played = playedMs ?: if (deck.hasSource) currentPosition else 0
+        lastSongBytes = item.mediaId to total
         Logger.i(
             TAG,
             "bytes ${item.mediaId}: ${total / 1024} KB over the network (head prefetched ${head / 1024} KB), " +
