@@ -10,10 +10,12 @@ import kotlinx.cinterop.value
 import platform.AVFAudio.AVAudioEngine
 import platform.AVFAudio.AVAudioFile
 import platform.AVFAudio.AVAudioFormat
+import platform.AVFAudio.AVAudioMixerNode
 import platform.AVFAudio.AVAudioPlayerNode
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionPortDescription
+import platform.AVFAudio.AVAudioUnitEQ
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.IOBufferDuration
 import platform.AVFAudio.currentRoute
@@ -32,10 +34,13 @@ import kotlin.time.TimeSource
 private const val TAG = "Engine"
 private const val LATENCY_REFRESH_MS = 1_000L
 private const val LATENCY_LOG_STEP_MS = 5L
+private const val FALLBACK_RATE = 48_000.0
 
 /**
- * Owns the `AVAudioEngine`. For now the graph is decks → main mixer → output; the EQ, time-pitch, per-deck gain and
- * limiter of docs/audio-engine.md (Architecture) come with 7.9–7.12.
+ * Owns the `AVAudioEngine`. For now the graph is decks → mix → EQ → main mixer → output; the time-pitch, per-deck
+ * gain and limiter of docs/audio-engine.md (Architecture) come with 7.10–7.12. Mix → EQ → main mixer run at the
+ * output's rate, so the EQ's bands are set for the rate it really runs at; the decks connect to the mix in their
+ * file's format and the mix converts.
  *
  * iOS stops the engine on its own when the route or the output format changes
  * (`AVAudioEngineConfigurationChangeNotification`) and leaves it dead after a media services reset. [onReset] is
@@ -49,6 +54,18 @@ internal class AudioGraph(
     var engine = AVAudioEngine()
         private set
     private var configObserver: NSObjectProtocol? = null
+    private var mix = AVAudioMixerNode()
+    private var eq = AVAudioUnitEQ(numberOfBands = EQ_BANDS_HZ.size.toULong())
+    private var chainRate = 0.0
+
+    /** What the equalizer plays (7.9): set from the handler's `setEqualizer`, kept across resets and rebuilds. */
+    var equalizer: EqCurve = EqCurve.FLAT
+        set(value) {
+            if (value == field) return
+            field = value
+            eq.apply(value, chainRate)
+            Logger.i(TAG, "equalizer ${if (value.isFlat) "flat (bypassed)" else "bands ${value.bandsDb} dB, preamp ${value.preampDb} dB"}")
+        }
 
     /** `volume × sleepFadeFactor`, on the main mixer: the decks' own volumes belong to the crossfade. */
     var outputVolume: Float = 1f
@@ -60,6 +77,7 @@ internal class AudioGraph(
     val running: Boolean get() = engine.isRunning()
 
     init {
+        buildChain()
         observe()
     }
 
@@ -76,7 +94,28 @@ internal class AudioGraph(
         node: AVAudioPlayerNode,
         format: AVAudioFormat,
     ) {
-        engine.connect(node, to = engine.mainMixerNode, format = format)
+        engine.connect(node, to = mix, format = format)
+    }
+
+    /** Attaches the effect chain to a new engine. */
+    private fun buildChain() {
+        mix = AVAudioMixerNode()
+        eq = AVAudioUnitEQ(numberOfBands = EQ_BANDS_HZ.size.toULong())
+        engine.attachNode(mix)
+        engine.attachNode(eq)
+        connectChain()
+    }
+
+    /** Mix → EQ → main mixer at the output's current rate; the EQ's bandwidths follow the rate. */
+    private fun connectChain() {
+        val rate = engine.outputNode.outputFormatForBus(0u).sampleRate.takeIf { it > 0 } ?: FALLBACK_RATE
+        val format = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
+        engine.connect(mix, to = eq, format = format)
+        engine.connect(eq, to = engine.mainMixerNode, format = format)
+        if (rate != chainRate) {
+            chainRate = rate
+            eq.apply(equalizer, rate)
+        }
     }
 
     /** Starts the engine if it isn't running; false when it would not start. */
@@ -107,6 +146,8 @@ internal class AudioGraph(
         runCatching { engine.stop() }
         engine = AVAudioEngine()
         engine.mainMixerNode.outputVolume = outputVolume
+        chainRate = 0.0
+        buildChain()
         observe()
         onReset(true)
     }
@@ -146,6 +187,7 @@ internal class AudioGraph(
         Logger.i(TAG, "engine configuration changed, running ${engine.isRunning()}, output now ${outputDescription()}")
         stop()
         engine.connect(engine.mainMixerNode, to = engine.outputNode, format = null)
+        connectChain()
         onReset(false)
     }
 }

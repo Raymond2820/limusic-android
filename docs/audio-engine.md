@@ -132,7 +132,7 @@ What the handler already sends, and how the engine takes it:
 
 | Handler call (shared) | Engine |
 |---|---|
-| `setEqualizer(bands, preamp)` (flat when off or AutoEq cleared) | `eq.bands[i]`: `.parametric`, `frequency` = 31…16 000 Hz, `bandwidth` = **1.0 octave** (Android's Q 1.41 ≈ √2 ↔ BW = 2/ln2 · asinh(1/(2Q)) = 1.003 oct), `gain` = band dB (clamped to the unit's −96…24); `eq.globalGain` = preamp. Flat curve → `eq.bypass = true`. AutoEq writes the same bands/preamp (AutoEqViewModel → DataStore), so presets and AutoEq profiles need nothing extra. |
+| `setEqualizer(bands, preamp)` (flat when off or AutoEq cleared) | `eq.bands[i]`: `.parametric`, `frequency` = 31…16 000 Hz, `bandwidth` = 1.003 oct × sin(w0)/w0 per band (Android's Q 1.41 ↔ analog BW = 2/ln2 · asinh(1/(2Q)) = 1.003 oct; Apple's band warps its bandwidth for the bilinear transform and Android's Q form does not, so a constant 1.0 oct was 2–3 dB off at 8–16 kHz; measured in 7.9a: worst 0.01 dB off Android at 44.1 and 48 kHz), `gain` = band dB (clamped to the unit's −96…24); `eq.globalGain` = preamp. Flat curve → `eq.bypass = true`. AutoEq writes the same bands/preamp (AutoEqViewModel → DataStore), so presets and AutoEq profiles need nothing extra. |
 | `playbackParameters = (speed, 2^(semitones/12))` | `timePitch.rate = speed`; `timePitch.pitch = 1200·log2(pitch)` cents (= semitones × 100). Both 1 → `timePitch.bypass = true` (no cost, no added latency). |
 | `volume`, `sleepFadeFactor` | `mainMixerNode.outputVolume = volume × sleepFadeFactor`. Decks' own volumes belong to the crossfade ramp, the same split as Android. |
 | `crossfadeSuppressed`, `albumTrackIds` | Crossfade rules (below) |
@@ -268,7 +268,7 @@ What can be tuned if P1 misses: `preferredIOBufferDuration` (larger buffers mean
 | R4 | Lyrics drift from latency mis-estimated on Bluetooth | 7.7 logs the components, checked by ear against Standard |
 | R5 | Configuration changes (AirPods in/out, CarPlay later, sample-rate changes) stop the engine silently | Handled in 7.6, checked by hand on the device |
 | R6 | Data use or googlevideo throttling of progressive fetch differs from AVPlayer's | Same Range requests as downloads (5.4), bytes logged (P8) |
-| R7 | The EQ response differs from Android's RBJ curve | 7.9: offline-render test against the RBJ formula, ±0.5 dB at the 10 centres and ±1 dB between them |
+| R7 | The EQ response differs from Android's RBJ curve | 7.9: offline-render test against the RBJ formula, ±0.5 dB at the 10 centres and ±1 dB between them. Closed in 7.9a (`EqualizerTest`): within 0.01 dB once the bandwidth is set per band |
 | R8 | Two players' worth of playlist logic drift apart | `EngineQueue` is a copy for now; if Advanced becomes the default, a later task can make AvPlayerAdapter use it |
 | R9 | Kotlin/Native and AVFAudio interop gaps (`scheduleSegment` with callback type, `AVAudioTime`) | 7.1 uses each API once |
 

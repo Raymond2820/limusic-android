@@ -4,11 +4,18 @@ import com.simohypers.limusic.data.mediaservice.engine.AudioEngineChoice
 
 /**
  * Standard supports none of these. Advanced (`AudioEngineChoice.advanced()`, the running engine) gains each with its
- * task: EQ 7.9, pitch 7.10, crossfade 7.11, normalization 7.12; skip silence is skipped for now (7.13). Until then
- * both engines answer the same.
+ * task: EQ 7.9 (done), pitch 7.10, crossfade 7.11, normalization 7.12; skip silence is skipped for now (7.13).
+ * Follows the engine running now, not the stored choice (that one starts at the next launch).
  */
 actual fun audioFeatures(): AudioFeatures =
-    AudioFeatures(eq = false, crossfade = false, pitch = false, normalize = false, skipSilence = false, engineChoice = true)
+    AudioFeatures(
+        eq = AudioEngineChoice.advanced(),
+        crossfade = false,
+        pitch = false,
+        normalize = false,
+        skipSilence = false,
+        engineChoice = true,
+    )
 
 actual fun storedAdvancedAudioEngine(): Boolean = AudioEngineChoice.storedAdvanced()
 

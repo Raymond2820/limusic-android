@@ -77,7 +77,8 @@ private const val TAG = "Engine"
  * on from its head as in any load ([onDeckJoined]). A next that changes, a seek, a skip or a new queue before then
  * drops what was queued; a seek re-queues it. Otherwise (no head in time, another format) the next loads cold.
  *
- * No EQ, pitch or crossfade yet.
+ * Equalizer (7.9): [setEqualizer] sets the graph's `AVAudioUnitEQ` (bypassed when flat); the stream deck plays
+ * without it, as Android skips effects for live and HLS. No pitch or crossfade yet.
  */
 @OptIn(ExperimentalForeignApi::class)
 class EnginePlayerAdapter(
@@ -438,6 +439,16 @@ class EnginePlayerAdapter(
     override var playbackParameters: GenericPlaybackParameters = GenericPlaybackParameters.DEFAULT
 
     override val audioSessionId: Int = PlayerConstants.AUDIO_SESSION_ID_UNSET
+
+    // The handler collects the setting on an IO thread; the graph is main-thread only. Launches on Main run in order,
+    // so the last curve sent is the one that stays.
+    override fun setEqualizer(
+        bandsDb: List<Float>,
+        preampDb: Float,
+    ) {
+        val curve = EqCurve(bandsDb, preampDb)
+        scope.launch { graph.equalizer = curve }
+    }
 
     override var volume: Float = 1f
         set(value) {
