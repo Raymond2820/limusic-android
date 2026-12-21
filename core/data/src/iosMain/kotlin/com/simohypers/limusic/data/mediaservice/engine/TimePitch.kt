@@ -19,7 +19,7 @@ internal data class PlaybackFx(
     val speed: Float,
     val cents: Float,
 ) {
-    /** 1× and no transpose: the unit is bypassed (no cost, no added latency). */
+    /** 1× and no transpose: the unit is bypassed (no processing; its latency stays, see `AudioGraph.timePitchLatency`). */
     val isIdentity: Boolean get() = speed == 1f && cents == 0f
 
     override fun toString(): String = if (isIdentity) "1× (bypassed)" else "${speed}×, ${cents.roundToInt()} cents"

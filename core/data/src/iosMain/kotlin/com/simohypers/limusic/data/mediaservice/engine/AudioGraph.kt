@@ -79,8 +79,11 @@ internal class AudioGraph(
             Logger.i(TAG, "time-pitch $value")
         }
 
-    /** The time-pitch unit's own latency as it reports it, in seconds (0 when bypassed), for the heard-latency log. */
-    val timePitchLatency: Double get() = if (timePitch.bypass) 0.0 else timePitch.AUAudioUnit.latency
+    /**
+     * The time-pitch unit's own latency as it reports it, in seconds. Bypassed included: a bypassed unit still delays
+     * the sound by it (85 ms at 1× on the iPhone, `FX_LATENCY` self-test, 7.10b), keeping the timing steady.
+     */
+    val timePitchLatency: Double get() = timePitch.AUAudioUnit.latency
 
     /** What the time-pitch unit holds now (self-tests): rate, cents, bypassed. */
     val timePitchState: Triple<Float, Float, Boolean> get() = Triple(timePitch.rate, timePitch.pitch, timePitch.bypass)
@@ -444,11 +447,11 @@ internal class Deck(
 
     /**
      * Seconds from the node's render to the ear: the node's `outputPresentationLatency` (the units downstream and
-     * the output, Bluetooth included) plus the I/O buffer; the session's `outputLatency` when the node reads 0.
-     * Plus the time-pitch unit's own latency while it is on: the node's figure leaves it out, and the unit reads that
-     * far ahead of what it puts out (71–100 ms at 0.75–1.5× in the simulator, within ~10 ms of the read-ahead
-     * measured offline, TimePitchTest). Logged with its parts whenever it moves by 5 ms or more (a new route, a
-     * new speed).
+     * the output, Bluetooth included) plus the I/O buffer. The node's figure already holds the time-pitch unit's own
+     * latency, bypassed or not, and follows it with the speed (iPhone, 7.10b `FX_LATENCY`: node 101 = output 16 +
+     * unit 85 ms at 1×, 87 at 1.5×, 115 at 0.75×; the tone came out 84 ms after the node rendered it, bypassed too),
+     * so it is not added again. When the node reads 0: the session's `outputLatency` plus the unit's latency.
+     * Logged with its parts whenever it moves by 5 ms or more (a new route, a new speed).
      */
     private fun heardLatency(): Double {
         latencyMark?.let { if (it.elapsedNow().inWholeMilliseconds < LATENCY_REFRESH_MS) return latency }
@@ -459,13 +462,13 @@ internal class Deck(
         val io = session.IOBufferDuration
         val fromNode = nodeLatency > 0
         val unit = graph.timePitchLatency
-        latency = ((if (fromNode) nodeLatency else sessionOutput) + io + unit).coerceAtLeast(0.0)
+        latency = ((if (fromNode) nodeLatency else sessionOutput + unit) + io).coerceAtLeast(0.0)
         val ms = (latency * 1000).roundToLong()
         if (loggedLatencyMs < 0 || abs(ms - loggedLatencyMs) >= LATENCY_LOG_STEP_MS) {
             loggedLatencyMs = ms
             Logger.i(
                 TAG,
-                "heard latency $ms ms (${if (fromNode) "node" else "session output"} + I/O buffer + time-pitch): " +
+                "heard latency $ms ms (${if (fromNode) "node" else "session output + time-pitch"} + I/O buffer): " +
                     "node ${(nodeLatency * 1000).roundToLong()} ms, output node ${(graph.engine.outputNode.presentationLatency * 1000).roundToLong()} ms, " +
                     "session output ${(sessionOutput * 1000).roundToLong()} ms, I/O buffer ${(io * 1000).roundToLong()} ms, " +
                     "time-pitch ${(unit * 1000).roundToLong()} ms, rate $rate, route ${graph.outputDescription()}",

@@ -5,6 +5,7 @@ import com.simohypers.limusic.data.mediaservice.engine.EnginePlayerAdapter
 import com.simohypers.limusic.data.mediaservice.streamRepositoryResolver
 import com.simohypers.limusic.domain.data.player.GenericMediaItem
 import com.simohypers.limusic.domain.data.player.GenericMediaMetadata
+import com.simohypers.limusic.domain.data.player.GenericPlaybackParameters
 import com.simohypers.limusic.domain.data.player.PlayerConstants
 import com.simohypers.limusic.domain.data.player.PlayerError
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
@@ -35,7 +36,8 @@ private const val FORCED_HLS = "https://devstreaming-cdn.apple.com/videos/stream
  * EnginePlayerAdapter whatever engine the app launched with (the handler's player is stopped first).
  * `LIMUSIC_SELFTEST_STREAM_DECK=live[:videoId]` resolves a live broadcast the app's way (default [LIVE_ID]);
  * `=hls[:url]` hands the player a playlist URL as the resolver's answer (default [FORCED_HLS]), as an HLS audio
- * fallback reaches it. Play, position advances, pause holds, resume; for a playlist with a length also a seek and
+ * fallback reaches it. Play, position advances, pause holds, resume, 1.5× (+3 semitones, not applied) and back
+ * to 1× (7.10b); for a playlist with a length also a seek and
  * the end. Logs `Stream deck self-test: ...` and PASS or FAIL.
  */
 @OptIn(DelicateCoroutinesApi::class)
@@ -98,6 +100,18 @@ internal fun maybeSelfTestStreamDeck() {
         expect(!player.isPlaying && abs(player.currentPosition - pausedAt) < 300, "pause holds (${player.currentPosition} vs $pausedAt ms)")
         player.play()
         expect(waitFor(10_000) { player.isPlaying }, "resumes")
+
+        // 7.10b: speed applies on the stream deck (AVPlayer's rate), a transpose doesn't (it has no time-pitch unit).
+        player.playbackParameters = GenericPlaybackParameters(1.5f, 1.1892071f) // 1.5×, +3 semitones
+        delay(1_000)
+        val fastFrom = player.currentPosition
+        delay(4_000)
+        expect(player.currentPosition - fastFrom in 5_000..7_000, "1.5× (+3 ignored) plays at 1.5: ${player.currentPosition - fastFrom} ms in 4 s")
+        player.playbackParameters = GenericPlaybackParameters.DEFAULT
+        delay(1_000)
+        val backFrom = player.currentPosition
+        delay(4_000)
+        expect(player.currentPosition - backFrom in 3_000..5_000, "back to 1×: ${player.currentPosition - backFrom} ms in 4 s")
 
         val duration = player.duration
         if (duration > 0) {
