@@ -63,5 +63,6 @@ fun startLimusic() {
     maybeSelfTestEngineSession()
     maybeSelfTestEnginePrefetch()
     maybeSelfTestEngineGapless()
+    maybeSelfTestEngineFx()
     maybeSelfTestSkipBytes()
 }

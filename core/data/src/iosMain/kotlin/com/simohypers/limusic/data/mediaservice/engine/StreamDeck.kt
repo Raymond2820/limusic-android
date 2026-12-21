@@ -42,7 +42,7 @@ private const val TAG = "Engine"
 /**
  * The Advanced player's deck for what the engine can't read (docs/audio-engine.md, Architecture): live broadcasts
  * and HLS audio fallbacks (#802) play from their playlist through an `AVPlayer`, as on Standard. Effects off and no
- * crossfade, as Android does for live/HLS. Main thread only; [onChange] is called on the item's end or failure.
+ * crossfade, as Android does for live/HLS; [speed] applies (AVPlayer's rate, no transpose), as on Standard. Main thread only; [onChange] is called on the item's end or failure.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class StreamDeck(
@@ -54,6 +54,13 @@ internal class StreamDeck(
     private var failedToEnd: String? = null
 
     val hasItem: Boolean get() = player.currentItem != null
+
+    /** The rate it plays at; changed while playing, it applies at once. */
+    var speed: Float = 1f
+        set(value) {
+            field = value
+            if (wantPlaying && hasItem && !ended) player.playImmediatelyAtRate(value)
+        }
 
     /** The item played to its end (a VOD playlist; a live one doesn't end while it is on air). */
     var ended = false
@@ -100,7 +107,7 @@ internal class StreamDeck(
 
     fun play() {
         wantPlaying = true
-        if (hasItem && !ended) player.playImmediatelyAtRate(1f)
+        if (hasItem && !ended) player.playImmediatelyAtRate(speed)
     }
 
     fun pause() {
@@ -113,7 +120,7 @@ internal class StreamDeck(
         ended = false
         val time = CMTimeMakeWithSeconds(ms.coerceAtLeast(0) / 1000.0, preferredTimescale = 1000)
         player.seekToTime(time, toleranceBefore = kCMTimeZero.readValue(), toleranceAfter = kCMTimeZero.readValue())
-        if (wantPlaying) player.playImmediatelyAtRate(1f)
+        if (wantPlaying) player.playImmediatelyAtRate(speed)
     }
 
     /** After a media services reset the player is dead: drops the item and makes a new one. */

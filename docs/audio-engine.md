@@ -192,7 +192,7 @@ The rules are Android's (`CrossfadeExoPlayerAdapter.maybeStartCrossfade`):
 
 `AVAudioUnitTimePitch` after the EQ: `rate` 0.2–2.0 (unit range 1/32–32), `pitch` −1200…+1200 cents (unit range ±2400). Bypassed at 1.0/0 to save CPU and latency.
 
-**Position under speed:** the player node renders source frames, so `playerTime.sampleTime` stays in song time at any rate. This is to be confirmed in 7.10 by playing 60 s of song at 1.5× and checking it takes 40 s.
+**Position under speed:** the player node renders source frames, so `playerTime.sampleTime` stays in song time at any rate. Confirmed in 7.10a: `ENGINE_FX` played 60 s of song at 1.5× in 39.998 s of wall time, and offline (`TimePitchTest`) 1 s of output at 1.5× consumed 1.595 s of source. The extra is the unit reading ahead of what it puts out, and the node's `outputPresentationLatency` doesn't count it, so the heard position adds the unit's own `AUAudioUnit.latency` (71 ms at 1.5×, 100 ms at 0.75×, 85 ms at 1× with a transpose; 0 when bypassed) before scaling by the rate.
 
 ## Normalization (Volume stabilization)
 

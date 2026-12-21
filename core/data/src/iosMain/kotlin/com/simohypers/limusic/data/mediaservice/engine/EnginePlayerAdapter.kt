@@ -78,7 +78,11 @@ private const val TAG = "Engine"
  * drops what was queued; a seek re-queues it. Otherwise (no head in time, another format) the next loads cold.
  *
  * Equalizer (7.9): [setEqualizer] sets the graph's `AVAudioUnitEQ` (bypassed when flat); the stream deck plays
- * without it, as Android skips effects for live and HLS. No pitch or crossfade yet.
+ * without it, as Android skips effects for live and HLS.
+ *
+ * Speed and pitch (7.10): [playbackParameters] sets the graph's `AVAudioUnitTimePitch` (bypassed at 1× and 0 cents);
+ * the deck's position stays in song time and its latency correction scales with the speed. The stream deck plays at
+ * the speed without transpose, as Standard does. No crossfade yet.
  */
 @OptIn(ExperimentalForeignApi::class)
 class EnginePlayerAdapter(
@@ -435,8 +439,17 @@ class EnginePlayerAdapter(
             poll()
         }
 
-    // Speed and pitch come with 7.10 (AVAudioUnitTimePitch); kept so callers can set them.
+    // The handler sets this from an IO thread; the graph is main-thread only, and launches on Main run in order.
     override var playbackParameters: GenericPlaybackParameters = GenericPlaybackParameters.DEFAULT
+        set(value) {
+            field = value
+            val fx = PlaybackFx.of(value)
+            scope.launch {
+                graph.playbackFx = fx
+                deck.rate = fx.speed.toDouble()
+                stream.speed = fx.speed
+            }
+        }
 
     override val audioSessionId: Int = PlayerConstants.AUDIO_SESSION_ID_UNSET
 
@@ -496,6 +509,9 @@ class EnginePlayerAdapter(
             "engine: ${source?.origin ?: "no source"}, playable ${deck.msFor(deck.playableFrames)} ms" +
                 "${if (deck.complete) " (complete)" else ""}, dry ${deck.dry}, ended ${deck.ended}, running ${graph.running}"
         }
+
+    /** The time-pitch unit's rate, cents and bypass as it holds them now (self-tests). */
+    val timePitchState: Triple<Float, Float, Boolean> get() = graph.timePitchState
 
     /** The engine's I/O is running (for self-tests). */
     val engineRunning: Boolean get() = graph.running

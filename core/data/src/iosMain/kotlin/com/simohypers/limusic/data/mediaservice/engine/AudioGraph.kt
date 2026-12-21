@@ -16,6 +16,7 @@ import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionPortDescription
 import platform.AVFAudio.AVAudioUnitEQ
+import platform.AVFAudio.AVAudioUnitTimePitch
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.IOBufferDuration
 import platform.AVFAudio.currentRoute
@@ -37,10 +38,11 @@ private const val LATENCY_LOG_STEP_MS = 5L
 private const val FALLBACK_RATE = 48_000.0
 
 /**
- * Owns the `AVAudioEngine`. For now the graph is decks → mix → EQ → main mixer → output; the time-pitch, per-deck
- * gain and limiter of docs/audio-engine.md (Architecture) come with 7.10–7.12. Mix → EQ → main mixer run at the
- * output's rate, so the EQ's bands are set for the rate it really runs at; the decks connect to the mix in their
- * file's format and the mix converts.
+ * Owns the `AVAudioEngine`. For now the graph is decks → mix → EQ → time-pitch → main mixer → output; the per-deck
+ * gain and limiter of docs/audio-engine.md (Architecture) come with 7.11–7.12. Mix → EQ → time-pitch → main mixer
+ * run at the output's rate, so the EQ's bands are set for the rate it really runs at; the decks connect to the mix
+ * in their file's format and the mix converts. The time-pitch unit (7.10) pulls `rate` times as many frames as it
+ * puts out, so the decks' player time stays in song time at any speed.
  *
  * iOS stops the engine on its own when the route or the output format changes
  * (`AVAudioEngineConfigurationChangeNotification`) and leaves it dead after a media services reset. [onReset] is
@@ -56,6 +58,7 @@ internal class AudioGraph(
     private var configObserver: NSObjectProtocol? = null
     private var mix = AVAudioMixerNode()
     private var eq = AVAudioUnitEQ(numberOfBands = EQ_BANDS_HZ.size.toULong())
+    private var timePitch = AVAudioUnitTimePitch()
     private var chainRate = 0.0
 
     /** What the equalizer plays (7.9): set from the handler's `setEqualizer`, kept across resets and rebuilds. */
@@ -66,6 +69,21 @@ internal class AudioGraph(
             eq.apply(value, chainRate)
             Logger.i(TAG, "equalizer ${if (value.isFlat) "flat (bypassed)" else "bands ${value.bandsDb} dB, preamp ${value.preampDb} dB"}")
         }
+
+    /** Speed and transpose (7.10): set from the handler's `playbackParameters`, kept across resets and rebuilds. */
+    var playbackFx: PlaybackFx = PlaybackFx.NORMAL
+        set(value) {
+            if (value == field) return
+            field = value
+            timePitch.apply(value)
+            Logger.i(TAG, "time-pitch $value")
+        }
+
+    /** The time-pitch unit's own latency as it reports it, in seconds (0 when bypassed), for the heard-latency log. */
+    val timePitchLatency: Double get() = if (timePitch.bypass) 0.0 else timePitch.AUAudioUnit.latency
+
+    /** What the time-pitch unit holds now (self-tests): rate, cents, bypassed. */
+    val timePitchState: Triple<Float, Float, Boolean> get() = Triple(timePitch.rate, timePitch.pitch, timePitch.bypass)
 
     /** `volume × sleepFadeFactor`, on the main mixer: the decks' own volumes belong to the crossfade. */
     var outputVolume: Float = 1f
@@ -101,17 +119,20 @@ internal class AudioGraph(
     private fun buildChain() {
         mix = AVAudioMixerNode()
         eq = AVAudioUnitEQ(numberOfBands = EQ_BANDS_HZ.size.toULong())
+        timePitch = AVAudioUnitTimePitch().also { it.apply(playbackFx) }
         engine.attachNode(mix)
         engine.attachNode(eq)
+        engine.attachNode(timePitch)
         connectChain()
     }
 
-    /** Mix → EQ → main mixer at the output's current rate; the EQ's bandwidths follow the rate. */
+    /** Mix → EQ → time-pitch → main mixer at the output's current rate; the EQ's bandwidths follow the rate. */
     private fun connectChain() {
         val rate = engine.outputNode.outputFormatForBus(0u).sampleRate.takeIf { it > 0 } ?: FALLBACK_RATE
         val format = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
         engine.connect(mix, to = eq, format = format)
-        engine.connect(eq, to = engine.mainMixerNode, format = format)
+        engine.connect(eq, to = timePitch, format = format)
+        engine.connect(timePitch, to = engine.mainMixerNode, format = format)
         if (rate != chainRate) {
             chainRate = rate
             eq.apply(equalizer, rate)
@@ -216,6 +237,12 @@ internal class Deck(
 ) {
     /** Source frames per output frame (time-pitch, 7.10): the latency downstream counts in source frames at this rate. */
     var rate: Double = 1.0
+        set(value) {
+            if (value == field) return
+            field = value
+            latencyMark = null // the unit's latency changes with its bypass, and the log line says the rate
+            loggedLatencyMs = -1
+        }
 
     private var node = AVAudioPlayerNode()
     private var format: AVAudioFormat = AVAudioFormat(standardFormatWithSampleRate = 44_100.0, channels = 2u)
@@ -418,7 +445,10 @@ internal class Deck(
     /**
      * Seconds from the node's render to the ear: the node's `outputPresentationLatency` (the units downstream and
      * the output, Bluetooth included) plus the I/O buffer; the session's `outputLatency` when the node reads 0.
-     * Logged with its parts whenever it moves by 5 ms or more (a new route).
+     * Plus the time-pitch unit's own latency while it is on: the node's figure leaves it out, and the unit reads that
+     * far ahead of what it puts out (71–100 ms at 0.75–1.5× in the simulator, within ~10 ms of the read-ahead
+     * measured offline, TimePitchTest). Logged with its parts whenever it moves by 5 ms or more (a new route, a
+     * new speed).
      */
     private fun heardLatency(): Double {
         latencyMark?.let { if (it.elapsedNow().inWholeMilliseconds < LATENCY_REFRESH_MS) return latency }
@@ -428,16 +458,17 @@ internal class Deck(
         val sessionOutput = session.outputLatency
         val io = session.IOBufferDuration
         val fromNode = nodeLatency > 0
-        latency = ((if (fromNode) nodeLatency else sessionOutput) + io).coerceAtLeast(0.0)
+        val unit = graph.timePitchLatency
+        latency = ((if (fromNode) nodeLatency else sessionOutput) + io + unit).coerceAtLeast(0.0)
         val ms = (latency * 1000).roundToLong()
         if (loggedLatencyMs < 0 || abs(ms - loggedLatencyMs) >= LATENCY_LOG_STEP_MS) {
             loggedLatencyMs = ms
             Logger.i(
                 TAG,
-                "heard latency $ms ms (${if (fromNode) "node" else "session output"} + I/O buffer): " +
+                "heard latency $ms ms (${if (fromNode) "node" else "session output"} + I/O buffer + time-pitch): " +
                     "node ${(nodeLatency * 1000).roundToLong()} ms, output node ${(graph.engine.outputNode.presentationLatency * 1000).roundToLong()} ms, " +
                     "session output ${(sessionOutput * 1000).roundToLong()} ms, I/O buffer ${(io * 1000).roundToLong()} ms, " +
-                    "rate $rate, route ${graph.outputDescription()}",
+                    "time-pitch ${(unit * 1000).roundToLong()} ms, rate $rate, route ${graph.outputDescription()}",
             )
         }
         return latency
