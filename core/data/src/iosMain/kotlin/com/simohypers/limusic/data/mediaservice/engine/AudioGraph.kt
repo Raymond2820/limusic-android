@@ -11,6 +11,7 @@ import platform.AVFAudio.AVAudioEngine
 import platform.AVFAudio.AVAudioFile
 import platform.AVFAudio.AVAudioFormat
 import platform.AVFAudio.AVAudioMixerNode
+import platform.AVFAudio.AVAudioNode
 import platform.AVFAudio.AVAudioPlayerNode
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.AVFAudio.AVAudioSession
@@ -23,6 +24,7 @@ import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.IOBufferDuration
 import platform.AVFAudio.currentRoute
 import platform.AVFAudio.outputLatency
+import platform.AVFAudio.setPreferredIOBufferDuration
 import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
@@ -40,6 +42,9 @@ private const val LATENCY_REFRESH_MS = 1_000L
 private const val LATENCY_LOG_STEP_MS = 5L
 private const val FALLBACK_RATE = 48_000.0
 
+// Tuning knob for 7.14 on the iPhone: the I/O buffer the engine asks for, in seconds (unset: iOS's own choice).
+private const val IO_BUFFER_ENV = "LIMUSIC_IO_BUFFER"
+
 /**
  * Owns the `AVAudioEngine`. The graph is decks (node → gain) → mix → EQ → time-pitch → limiter → main mixer → output
  * (docs/audio-engine.md, Architecture), two decks during a crossfade (7.11: their nodes' own volumes carry the ramp).
@@ -48,6 +53,13 @@ private const val FALLBACK_RATE = 48_000.0
  * run at the output's rate, so the EQ's bands are set for the rate it really runs at; the decks connect to the mix
  * in their file's format and the mix converts. The time-pitch unit (7.10) pulls `rate` times as many frames as it
  * puts out, so the decks' player time stays in song time at any speed.
+ *
+ * Idle units are out of the chain (7.14a), not only bypassed: a bypassed unit still renders (the time-pitch unit
+ * ~0.6–1.15 s of CPU a minute on the iPhone, locked) and still delays the sound (time-pitch 85 ms). A unit goes in
+ * as soon as it has work (the EQ not flat, speed or pitch set, a song lifted); one with nothing left to do is
+ * bypassed at once and taken out when nothing is sounding ([settle]: a deck's node stopped, the engine paused or
+ * stopped), so the cut never lands in the middle of a song. Going in while playing costs the unit's latency once
+ * (85 ms of silence for the time-pitch unit, ~0 for the EQ); the heard latency follows ([chainVersion]).
  *
  * iOS stops the engine on its own when the route or the output format changes
  * (`AVAudioEngineConfigurationChangeNotification`) and leaves it dead after a media services reset. [onReset] is
@@ -67,6 +79,16 @@ internal class AudioGraph(
     private var limiter = newPeakLimiter()
     private var chainRate = 0.0
 
+    // The units between the mix and the main mixer now, in order; [connectChain] changes them.
+    private var chain: List<AVAudioNode> = emptyList()
+
+    // The decks' nodes, to tell when nothing is sounding.
+    private val nodes = mutableListOf<AVAudioPlayerNode>()
+
+    /** Counts chain changes: the decks read their heard latency again after one. */
+    var chainVersion = 0
+        private set
+
     // Each deck's loudness gain in dB (7.12): the limiter works only while one of them is above 0.
     private val deckGains = mutableMapOf<Any, Float>()
 
@@ -80,6 +102,7 @@ internal class AudioGraph(
             field = value
             eq.apply(value, chainRate)
             Logger.i(TAG, "equalizer ${if (value.isFlat) "flat (bypassed)" else "bands ${value.bandsDb} dB, preamp ${value.preampDb} dB"}")
+            updateChain()
         }
 
     /** Speed and transpose (7.10): set from the handler's `playbackParameters`, kept across resets and rebuilds. */
@@ -89,13 +112,17 @@ internal class AudioGraph(
             field = value
             timePitch.apply(value)
             Logger.i(TAG, "time-pitch $value")
+            updateChain()
         }
 
     /**
-     * The time-pitch unit's own latency as it reports it, in seconds. Bypassed included: a bypassed unit still delays
-     * the sound by it (85 ms at 1× on the iPhone, `FX_LATENCY` self-test, 7.10b), keeping the timing steady.
+     * The time-pitch unit's own latency as it reports it, in seconds, while it is in the chain (bypassed included: a
+     * bypassed unit still delays the sound by it, 85 ms at 1× on the iPhone, `FX_LATENCY` self-test, 7.10b); 0 out of it.
      */
-    val timePitchLatency: Double get() = timePitch.AUAudioUnit.latency
+    val timePitchLatency: Double get() = if (timePitch in chain) timePitch.AUAudioUnit.latency else 0.0
+
+    /** The units in the chain now, mix to main mixer (self-tests and the log): "eq", "time-pitch", "limiter". */
+    val chainUnits: List<String> get() = chain.map(::unitName)
 
     /** What the time-pitch unit holds now (self-tests): rate, cents, bypassed. */
     val timePitchState: Triple<Float, Float, Boolean> get() = Triple(timePitch.rate, timePitch.pitch, timePitch.bypass)
@@ -121,7 +148,16 @@ internal class AudioGraph(
     ) {
         engine.attachNode(node)
         engine.attachNode(gain)
+        nodes += node
         connect(node, gain, format)
+    }
+
+    /**
+     * Nothing may be sounding now (a deck stopped its node, the engine paused): takes out the units left with
+     * nothing to do. Cheap when there are none.
+     */
+    fun settle() {
+        if (chain != wantedChain() && quiet()) connectChain()
     }
 
     /** (Re)connects [node] → [gain] → the mixer in [format], the format of the file it is about to play. */
@@ -148,7 +184,37 @@ internal class AudioGraph(
         if (on == !limiter.bypass) return
         limiter.bypass = !on
         Logger.i(TAG, if (on) "limiter on (a song lifted ${deckGains.values.max()} dB)" else "limiter off (bypassed)")
+        updateChain()
     }
+
+    /** The units with work to do, in chain order. */
+    private fun wantedChain(): List<AVAudioNode> =
+        buildList {
+            if (!equalizer.isFlat) add(eq)
+            if (!playbackFx.isIdentity) add(timePitch)
+            if (!limiter.bypass) add(limiter)
+        }
+
+    // No deck's node is playing, or the engine isn't running: a unit can leave without a cut being heard.
+    private fun quiet(): Boolean = !engine.isRunning() || nodes.none { it.isPlaying() }
+
+    /** A unit with work goes in now; one without leaves now if nothing is sounding, else at the next [settle]. */
+    private fun updateChain() {
+        val wanted = wantedChain()
+        if (wanted == chain) return
+        when {
+            quiet() -> connectChain()
+            !chain.containsAll(wanted) -> connectChain(keep = true) // live: the node plays on, nothing calls play()
+        }
+    }
+
+    private fun unitName(unit: AVAudioNode): String =
+        when (unit) {
+            eq -> "eq"
+            timePitch -> "time-pitch"
+            limiter -> "limiter"
+            else -> "?"
+        }
 
     /** Attaches the effect chain to a new engine. */
     private fun buildChain() {
@@ -156,6 +222,8 @@ internal class AudioGraph(
         eq = AVAudioUnitEQ(numberOfBands = EQ_BANDS_HZ.size.toULong())
         timePitch = AVAudioUnitTimePitch().also { it.apply(playbackFx) }
         limiter = newPeakLimiter().also { it.bypass = deckGains.values.none { db -> db > 0f } }
+        chain = emptyList()
+        nodes.clear()
         engine.attachNode(mix)
         engine.attachNode(eq)
         engine.attachNode(timePitch)
@@ -163,23 +231,46 @@ internal class AudioGraph(
         connectChain()
     }
 
-    /** Mix → EQ → time-pitch → limiter → main mixer at the output's current rate; the EQ's bandwidths follow the rate. */
-    private fun connectChain() {
+    /**
+     * Mix → the units with work (EQ → time-pitch → limiter, in that order) → main mixer, at the output's current
+     * rate; the EQ's bandwidths follow the rate. With [keep], units in the chain now stay in it even if idle
+     * (something is sounding: they leave at the next [settle]).
+     */
+    private fun connectChain(keep: Boolean = false) {
         val rate = engine.outputNode.outputFormatForBus(0u).sampleRate.takeIf { it > 0 } ?: FALLBACK_RATE
         val format = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
-        engine.connect(mix, to = eq, format = format)
-        engine.connect(eq, to = timePitch, format = format)
-        engine.connect(timePitch, to = limiter, format = format)
-        engine.connect(limiter, to = engine.mainMixerNode, format = format)
         if (rate != chainRate) {
             chainRate = rate
             eq.apply(equalizer, rate)
+        }
+        val wanted = wantedChain()
+        val units = listOf(eq, timePitch, limiter).filter { it in wanted || (keep && it in chain) }
+        val before = chain
+        // The units going out are disconnected first: the engine still counts a replaced link as the old unit's, so
+        // disconnecting its output after the new path is made cuts the new link into the main mixer (silence, and
+        // the next node.play() throws "player did not see an IO cycle"; 7.14a).
+        for (unit in listOf(eq, timePitch, limiter) - units.toSet()) {
+            engine.disconnectNodeInput(unit)
+            engine.disconnectNodeOutput(unit)
+        }
+        var from: AVAudioNode = mix
+        for (unit in units) {
+            engine.connect(from, to = unit, fromBus = 0u, toBus = 0u, format = format)
+            from = unit
+        }
+        engine.connect(from, to = engine.mainMixerNode, fromBus = 0u, toBus = 0u, format = format)
+        chain = units
+        if (units != before) {
+            chainVersion++
+            Logger.i(TAG, "chain: mix → ${(units.map(::unitName) + "main mixer").joinToString(" → ")}")
         }
     }
 
     /** Starts the engine if it isn't running; false when it would not start. */
     fun ensureRunning(): Boolean {
         if (engine.isRunning()) return true
+        settle()
+        preferIoBuffer()
         engine.prepare()
         AudioEngineChoice.engineStarting()
         val ok = call("engine start") { engine.startAndReturnError(it) }
@@ -192,10 +283,23 @@ internal class AudioGraph(
         if (!engine.isRunning()) return
         engine.pause()
         Logger.i(TAG, "engine paused (player idle)")
+        settle()
     }
 
     fun stop() {
         if (engine.isRunning()) engine.stop()
+    }
+
+    // [IO_BUFFER_ENV] for the 7.14 runs; the session keeps it until the app quits, so asked once.
+    private var ioBufferAsked = false
+
+    private fun preferIoBuffer() {
+        if (ioBufferAsked) return
+        ioBufferAsked = true
+        val seconds = (NSProcessInfo.processInfo.environment[IO_BUFFER_ENV] as? String)?.toDoubleOrNull() ?: return
+        val session = AVAudioSession.sharedInstance()
+        call("preferred I/O buffer $seconds s") { session.setPreferredIOBufferDuration(seconds, it) }
+        Logger.i(TAG, "I/O buffer asked $seconds s ($IO_BUFFER_ENV), session now ${(session.IOBufferDuration * 1000).roundToLong()} ms")
     }
 
     /** After a media services reset: the old engine is gone, so a new one with the same settings. */
@@ -336,6 +440,7 @@ internal class Deck(
     private var latency = 0.0
     private var latencyMark: TimeSource.Monotonic.ValueTimeMark? = null
     private var loggedLatencyMs = -1L
+    private var latencyChain = -1
 
     /** The file holds the whole song. */
     var complete = false
@@ -554,6 +659,8 @@ internal class Deck(
      * Logged with its parts whenever it moves by 5 ms or more (a new route, a new speed).
      */
     private fun heardLatency(): Double {
+        if (latencyChain != graph.chainVersion) latencyMark = null // a unit went in or out (its latency with it)
+        latencyChain = graph.chainVersion
         latencyMark?.let { if (it.elapsedNow().inWholeMilliseconds < LATENCY_REFRESH_MS) return latency }
         latencyMark = TimeSource.Monotonic.markNow()
         val session = AVAudioSession.sharedInstance()
@@ -571,7 +678,8 @@ internal class Deck(
                 "heard latency $ms ms (${if (fromNode) "node" else "session output + time-pitch"} + I/O buffer): " +
                     "node ${(nodeLatency * 1000).roundToLong()} ms, output node ${(graph.engine.outputNode.presentationLatency * 1000).roundToLong()} ms, " +
                     "session output ${(sessionOutput * 1000).roundToLong()} ms, I/O buffer ${(io * 1000).roundToLong()} ms, " +
-                    "time-pitch ${(unit * 1000).roundToLong()} ms, rate $rate, route ${graph.outputDescription()}",
+                    "time-pitch ${(unit * 1000).roundToLong()} ms, rate $rate, chain ${graph.chainUnits.ifEmpty { listOf("none") }}, " +
+                    "route ${graph.outputDescription()}",
             )
         }
         return latency
@@ -585,6 +693,7 @@ internal class Deck(
         generation++
         queued = null
         node.stop()
+        graph.settle() // an idle unit can leave the chain while nothing plays
     }
 
     /** Player time 0 at [frame]: schedules from there and plays if asked to. The node is stopped. */

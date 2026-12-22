@@ -258,7 +258,7 @@ Baselines come first (7.2): Standard on the iPhone 15 Pro Max, Release, the 4.9 
 | P8 | Data | a song skipped after 5 s costs ≤ 1 MB more than Standard (bytes logged per song) |
 | P9 | Paused 60 s in front | no I/O cycle (engine paused); CPU ≈ Standard |
 
-What can be tuned if P1 misses: `preferredIOBufferDuration` (larger buffers mean fewer wake-ups; try 0.046 and 0.093 s while locked), bypassing idle units, and pausing the engine sooner. If it still misses, see risk R1.
+What can be tuned if P1 misses: `preferredIOBufferDuration` (larger buffers mean fewer wake-ups; try 0.046 and 0.093 s while locked), bypassing idle units, and pausing the engine sooner. If it still misses, see risk R1. Since 7.14a idle units are out of the chain, not just bypassed, and `LIMUSIC_IO_BUFFER` sets the I/O buffer for a run (docs/ios-notes.md).
 
 ## Risks
 

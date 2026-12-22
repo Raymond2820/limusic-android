@@ -28,7 +28,9 @@ private const val DEFAULT_ID = "dQw4w9WgXcQ"
  * Speed and pitch on the Advanced engine (7.10), on the handler's player (launch with `LIMUSIC_ENGINE=advanced`):
  * 60 s of song at 1.5× takes 40 s ±0.2 s of wall time (the position stays in song time); 0.75× runs at 0.75;
  * ±12 semitones at 1× set the time-pitch unit to ±1200 cents and leave the speed at 1×; back to 1×/0 bypasses the
- * unit; a seek at 1.5× lands where asked. Set through the stored settings, as the speed sheet does (the handler sends
+ * unit and takes it out of the chain at the next seek (7.14a: in the chain only while speed or pitch is set, going in
+ * at once; a non-flat EQ set at +12 goes in ahead of it while playing, and the two leave together after flat and 1×/0);
+ * a seek at 1.5× lands where asked. Set through the stored settings, as the speed sheet does (the handler sends
  * them again on every DataStore write, so setting the player alone doesn't hold); the stored speed and pitch are put
  * back at the end. `Engine fx self-test: PASS/FAIL`.
  * `SIMCTL_CHILD_LIMUSIC_ENGINE=advanced SIMCTL_CHILD_LIMUSIC_SELFTEST_ENGINE_FX=1 xcrun simctl launch booted
@@ -50,7 +52,10 @@ internal fun maybeSelfTestEngineFx() {
         }
         val failures = mutableListOf<String>()
 
-        fun unit(): String = engine.timePitchState.let { (rate, cents, bypassed) -> "unit rate $rate, $cents cents, bypassed $bypassed" }
+        fun unit(): String =
+            engine.timePitchState.let { (rate, cents, bypassed) -> "unit rate $rate, $cents cents, bypassed $bypassed, chain ${engine.chainUnits}" }
+
+        fun timePitchIn(): Boolean = "time-pitch" in engine.chainUnits
 
         fun expect(
             ok: Boolean,
@@ -96,6 +101,7 @@ internal fun maybeSelfTestEngineFx() {
             return@launch
         }
         expect(engine.timePitchState.third, "1×/0 at the start: unit bypassed")
+        expect(!timePitchIn(), "1×/0 at the start: unit out of the chain")
         player.seekTo(5_000)
         delay(1_000)
 
@@ -103,6 +109,7 @@ internal fun maybeSelfTestEngineFx() {
         set(1.5f, 0)
         delay(1_000)
         expect(engine.timePitchState.let { it.first == 1.5f && it.second == 0f && !it.third }, "1.5×: unit at rate 1.5, not bypassed")
+        expect(timePitchIn(), "1.5×: unit in the chain (went in while playing)")
         val mark = player.currentPosition + 200
         while (player.currentPosition < mark) delay(5)
         val from = player.currentPosition
@@ -132,18 +139,32 @@ internal fun maybeSelfTestEngineFx() {
         expect(engine.timePitchState.let { it.first == 1f && it.second == 1200f && !it.third }, "+12: unit at 1200 cents, rate 1")
         val up = measuredSpeed(5_000)
         expect(abs(up - 1.0) <= 0.2 / 5, "+12: speed stays 1× ($up)")
+        // An EQ set while the time-pitch unit is in: it goes in ahead of it, live (7.14a).
+        engine.setEqualizer(listOf(6f, 5.5f, 4.5f, 2.5f, 0.5f), -6f)
+        delay(300)
+        expect(engine.chainUnits == listOf("eq", "time-pitch"), "a non-flat EQ at +12: chain eq → time-pitch, live")
+        expect(player.isPlaying, "plays on after the EQ went in")
         set(1f, -12)
         delay(500)
         expect(engine.timePitchState.let { it.first == 1f && it.second == -1200f && !it.third }, "−12: unit at −1200 cents, rate 1")
         val down = measuredSpeed(5_000)
         expect(abs(down - 1.0) <= 0.2 / 5, "−12: speed stays 1× ($down)")
 
-        // Back to 1×/0: bypassed, plays at 1×.
+        // Back to 1×/0 and a flat EQ: bypassed, plays at 1×.
+        engine.setEqualizer(emptyList(), 0f)
         set(1f, 0)
         delay(500)
         expect(engine.timePitchState.third, "1×/0: unit bypassed")
+        expect(timePitchIn(), "1×/0 while playing: unit still in the chain (leaves when nothing sounds)")
         val normal = measuredSpeed(5_000)
         expect(abs(normal - 1.0) <= 0.2 / 5, "1×/0: plays at 1× ($normal)")
+        player.seekTo(90_000)
+        delay(1_000)
+        expect(engine.chainUnits.isEmpty(), "1×/0 and a flat EQ after a seek: chain empty")
+        val afterOut = player.currentPosition
+        expect(player.isPlaying && afterOut in 90_000..91_500, "plays on after the unit left: $afterOut ms 1 s after a seek to 90 s")
+        val normalOut = measuredSpeed(5_000)
+        expect(abs(normalOut - 1.0) <= 0.2 / 5, "1×/0 out of the chain: plays at 1× ($normalOut)")
 
         player.pause()
         set(storedSpeed, storedPitch)

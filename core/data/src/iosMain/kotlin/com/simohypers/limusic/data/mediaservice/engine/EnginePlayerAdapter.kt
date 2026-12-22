@@ -624,6 +624,9 @@ class EnginePlayerAdapter(
     /** The time-pitch unit's rate, cents and bypass as it holds them now (self-tests). */
     val timePitchState: Triple<Float, Float, Boolean> get() = graph.timePitchState
 
+    /** The effect units in the chain now, mix to main mixer: "eq", "time-pitch", "limiter" (7.14a, self-tests). */
+    val chainUnits: List<String> get() = graph.chainUnits
+
     /** The engine's I/O is running (for self-tests). */
     val engineRunning: Boolean get() = graph.running
 
