@@ -17,6 +17,7 @@ import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionPortDescription
 import platform.AVFAudio.AVAudioTime
 import platform.AVFAudio.AVAudioUnitEQ
+import platform.AVFAudio.AVAudioUnitEffect
 import platform.AVFAudio.AVAudioUnitTimePitch
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.IOBufferDuration
@@ -40,9 +41,10 @@ private const val LATENCY_LOG_STEP_MS = 5L
 private const val FALLBACK_RATE = 48_000.0
 
 /**
- * Owns the `AVAudioEngine`. For now the graph is decks → mix → EQ → time-pitch → main mixer → output, two decks
- * during a crossfade (7.11: their nodes' own volumes carry the ramp); the per-deck gain and limiter of
- * docs/audio-engine.md (Architecture) come with 7.12. Mix → EQ → time-pitch → main mixer
+ * Owns the `AVAudioEngine`. The graph is decks (node → gain) → mix → EQ → time-pitch → limiter → main mixer → output
+ * (docs/audio-engine.md, Architecture), two decks during a crossfade (7.11: their nodes' own volumes carry the ramp).
+ * Each deck's gain unit carries its song's loudness gain (7.12), so in a crossfade each song keeps its own; the
+ * shared peak limiter is bypassed unless some deck lifts its song above 0 dB ([deckGain]). Mix → … → main mixer
  * run at the output's rate, so the EQ's bands are set for the rate it really runs at; the decks connect to the mix
  * in their file's format and the mix converts. The time-pitch unit (7.10) pulls `rate` times as many frames as it
  * puts out, so the decks' player time stays in song time at any speed.
@@ -62,7 +64,14 @@ internal class AudioGraph(
     private var mix = AVAudioMixerNode()
     private var eq = AVAudioUnitEQ(numberOfBands = EQ_BANDS_HZ.size.toULong())
     private var timePitch = AVAudioUnitTimePitch()
+    private var limiter = newPeakLimiter()
     private var chainRate = 0.0
+
+    // Each deck's loudness gain in dB (7.12): the limiter works only while one of them is above 0.
+    private val deckGains = mutableMapOf<Any, Float>()
+
+    /** The limiter is in use (self-tests). */
+    val limiting: Boolean get() = !limiter.bypass
 
     /** What the equalizer plays (7.9): set from the handler's `setEqualizer`, kept across resets and rebuilds. */
     var equalizer: EqCurve = EqCurve.FLAT
@@ -107,18 +116,38 @@ internal class AudioGraph(
 
     fun attach(
         node: AVAudioPlayerNode,
+        gain: AVAudioUnitEQ,
         format: AVAudioFormat,
     ) {
         engine.attachNode(node)
-        connect(node, format)
+        engine.attachNode(gain)
+        connect(node, gain, format)
     }
 
-    /** (Re)connects [node] to the mixer in [format], the format of the file it is about to play. */
+    /** (Re)connects [node] → [gain] → the mixer in [format], the format of the file it is about to play. */
     fun connect(
         node: AVAudioPlayerNode,
+        gain: AVAudioUnitEQ,
         format: AVAudioFormat,
     ) {
-        engine.connect(node, to = mix, format = format)
+        engine.connect(node, to = gain, format = format)
+        engine.connect(gain, to = mix, format = format)
+    }
+
+    /** [deck]'s loudness gain is now [db]: the limiter follows whether any deck lifts its song. */
+    fun deckGain(
+        deck: Any,
+        db: Float,
+    ) {
+        if (db == 0f) deckGains.remove(deck) else deckGains[deck] = db
+        updateLimiter()
+    }
+
+    private fun updateLimiter() {
+        val on = deckGains.values.any { it > 0f }
+        if (on == !limiter.bypass) return
+        limiter.bypass = !on
+        Logger.i(TAG, if (on) "limiter on (a song lifted ${deckGains.values.max()} dB)" else "limiter off (bypassed)")
     }
 
     /** Attaches the effect chain to a new engine. */
@@ -126,19 +155,22 @@ internal class AudioGraph(
         mix = AVAudioMixerNode()
         eq = AVAudioUnitEQ(numberOfBands = EQ_BANDS_HZ.size.toULong())
         timePitch = AVAudioUnitTimePitch().also { it.apply(playbackFx) }
+        limiter = newPeakLimiter().also { it.bypass = deckGains.values.none { db -> db > 0f } }
         engine.attachNode(mix)
         engine.attachNode(eq)
         engine.attachNode(timePitch)
+        engine.attachNode(limiter)
         connectChain()
     }
 
-    /** Mix → EQ → time-pitch → main mixer at the output's current rate; the EQ's bandwidths follow the rate. */
+    /** Mix → EQ → time-pitch → limiter → main mixer at the output's current rate; the EQ's bandwidths follow the rate. */
     private fun connectChain() {
         val rate = engine.outputNode.outputFormatForBus(0u).sampleRate.takeIf { it > 0 } ?: FALLBACK_RATE
         val format = AVAudioFormat(standardFormatWithSampleRate = rate, channels = 2u)
         engine.connect(mix, to = eq, format = format)
         engine.connect(eq, to = timePitch, format = format)
-        engine.connect(timePitch, to = engine.mainMixerNode, format = format)
+        engine.connect(timePitch, to = limiter, format = format)
+        engine.connect(limiter, to = engine.mainMixerNode, format = format)
         if (rate != chainRate) {
             chainRate = rate
             eq.apply(equalizer, rate)
@@ -260,7 +292,23 @@ internal class Deck(
             loggedLatencyMs = -1
         }
 
+    /**
+     * The song's loudness gain in dB (7.12, 0 = as it is) on the deck's own gain unit, kept across a new node. Set
+     * per song by the adapter; a gapless join changes it when the next song becomes the deck's ([onJoin]).
+     */
+    var gainDb: Float = 0f
+        set(value) {
+            if (value == field) return
+            field = value
+            gain.setGainDb(value)
+            graph.deckGain(this, value)
+        }
+
+    /** The song (video id) whose loudness [gainDb] carries, set by the adapter; null after [clear]. */
+    var loudnessId: String? = null
+
     private var node = AVAudioPlayerNode()
+    private var gain = newGainUnit(0f)
     private var format: AVAudioFormat = AVAudioFormat(standardFormatWithSampleRate = 44_100.0, channels = 2u)
     private var file: AVAudioFile? = null
     private var generation = 0
@@ -317,7 +365,7 @@ internal class Deck(
     val playableFrames: Long get() = file?.length ?: 0L
 
     init {
-        graph.attach(node, format)
+        graph.attach(node, gain, format)
     }
 
     /** A new song from [startFrame]. */
@@ -331,7 +379,7 @@ internal class Deck(
         if (newFormat != format) {
             format = newFormat
             Logger.i(TAG, "deck: format ${format.sampleRate.toInt()} Hz, ${format.channelCount} ch")
-            graph.connect(node, format)
+            graph.connect(node, gain, format)
         }
         this.file = file
         this.complete = complete
@@ -444,9 +492,10 @@ internal class Deck(
             generation++
             node = AVAudioPlayerNode()
             node.volume = volume
-            graph.attach(node, format)
+            gain = newGainUnit(gainDb)
+            graph.attach(node, gain, format)
         } else {
-            graph.connect(node, format)
+            graph.connect(node, gain, format)
         }
         latencyMark = null
         if (file != null) restartAt(lastPosition, play = false)
@@ -458,9 +507,11 @@ internal class Deck(
         node.pause()
     }
 
-    /** Drops the song. */
+    /** Drops the song (and its gain). */
     fun clear() {
         stopNode()
+        loudnessId = null
+        gainDb = 0f
         file = null
         complete = false
         ended = false

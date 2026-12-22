@@ -1212,6 +1212,14 @@ fun SettingScreen(
                                         )
                                     },
                                 )
+                                // Android's sits in its own Audio group above; on iOS only the Advanced engine acts on it.
+                                if (playerFeatures.normalize) {
+                                    SettingItem(
+                                        title = stringResource(Res.string.normalize_volume),
+                                        subtitle = stringResource(Res.string.balance_media_loudness),
+                                        switch = (normalizeVolume to { viewModel.setNormalizeVolume(it) }),
+                                    )
+                                }
                             }
                         }
                         SettingGroup(title = null) {

@@ -198,7 +198,9 @@ The rules are Android's (`CrossfadeExoPlayerAdapter.maybeStartCrossfade`):
 
 Feasible: Android's formula, gain = 10^(min(−loudnessDb, 6)/20), with no value or one outside ±20 dB meaning 1. The value comes from `streamRepository.getFormatFlow(id).loudnessDb`, as in `CrossfadeExoPlayerAdapter.loadLoudness`.
 
-The gain goes on the song's deck gain unit (`globalGain` in dB, −96…24). The shared limiter is unbypassed only while some gain is above 0 dB. Android's limiter has an instant attack and 100 ms release; AUPeakLimiter's attack/decay are set as close as the unit allows (attack ≈ 1 ms, release 100 ms). The sound may differ slightly at peaks; this is noted, not hidden.
+The gain goes on the song's deck gain unit (`globalGain` in dB, −96…24). The shared limiter is unbypassed only while some gain is above 0 dB. Android's limiter has an instant attack and 100 ms release; AUPeakLimiter's attack/decay are set as close as the unit allows: attack 1 ms (its minimum) and decay 60 ms (its maximum; 100 ms is out of its range), read back from the unit in `LoudnessTest`. Offline the limiter held a −1 dBFS sine lifted 6 dB at 0.87 peak (−1.2 dBFS), so it sits a little under full scale where Android's sits at it. The sound may differ slightly at peaks; this is noted, not hidden.
+
+Done in 7.12 (`engine/Loudness.kt`). The gain unit is an `AVAudioUnitEQ` with no bands, bypassed at 0 dB. The gain changes on load, on a gapless join (when the join is heard, so the next song's first few ms keep the old gain), and on a crossfade cue (the cued deck has its own unit). A late loudness value, or the setting, applies mid-song. The stream deck (HLS/live) plays without it.
 
 `loudnessGain` is ~5 lines in the Android-only `:media3` module, so iOS gets a copy (with a "keep in step" comment) instead of moving it into shared code.
 

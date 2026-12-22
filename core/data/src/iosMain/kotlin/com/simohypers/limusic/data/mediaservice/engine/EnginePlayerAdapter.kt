@@ -11,6 +11,7 @@ import com.simohypers.limusic.domain.data.player.LiveStreamRegistry
 import com.simohypers.limusic.domain.data.player.PlayerConstants
 import com.simohypers.limusic.domain.data.player.PlayerError
 import com.simohypers.limusic.domain.manager.DataStoreManager
+import com.simohypers.limusic.domain.repository.StreamRepository
 import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerInterface
 import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerListener
 import com.simohypers.limusic.ktorext.getEngine
@@ -28,9 +29,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.AVAudioFile
 import platform.AVFAudio.AVAudioSession
@@ -93,11 +96,19 @@ private const val TAG = "Engine"
  * overlap starts on the sample; then the decks swap ([deck] is the one coming in), `onMediaItemTransition(AUTO)` goes
  * out and both decks' own volumes ramp linearly in 50 ms steps until the old one has played its last frame. Pause,
  * seek, skip, a new queue, an error or an engine reset cut it ([finishFade]: the old one stops, the new one at full).
+ *
+ * Normalization (7.12, "Normalize volume" read from [dataStoreManager]): each song's gain comes from its saved format's
+ * `loudnessDb` ([streamRepository], as Android's `CrossfadeExoPlayerAdapter.loadLoudness`) through [loudnessGainDb]
+ * and goes on the deck playing it ([Deck.gainDb]), so in a crossfade each song keeps its own; the graph's limiter
+ * works only while a song is lifted. A value that comes late, or the setting, applies mid-song. On a gapless join the
+ * gain changes when the next song's first frame is heard (the join), so its first few ms keep the old gain. The
+ * stream deck (HLS/live) plays without it, as without the other effects.
  */
 @OptIn(ExperimentalForeignApi::class)
 class EnginePlayerAdapter(
     private val resolver: StreamUrlResolver,
     private val dataStoreManager: DataStoreManager? = null,
+    private val streamRepository: StreamRepository? = null,
 ) : MediaPlayerInterface {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val listeners = mutableListOf<MediaPlayerListener>()
@@ -194,6 +205,11 @@ class EnginePlayerAdapter(
     private var armJob: Job? = null
     private var fadeJob: Job? = null
 
+    // Normalization: the setting, each song's gain in dB once its loudness is known, the reads in flight.
+    private var normalizeOn = false
+    private val loudnessGains = mutableMapOf<String, Float>()
+    private val loudnessJobs = mutableMapOf<String, Job>()
+
     private var lastState = PlayerConstants.STATE_IDLE
     private var lastPlaying = false
     private var lastLoading = false
@@ -224,6 +240,13 @@ class EnginePlayerAdapter(
                 ds.crossfadeSkipAlbum.distinctUntilChanged().collect {
                     crossfadeSkipAlbum = it == DataStoreManager.TRUE
                     poll()
+                }
+            }
+            scope.launch {
+                ds.normalizeVolume.distinctUntilChanged().collect {
+                    normalizeOn = it == DataStoreManager.TRUE
+                    Logger.i(TAG, "normalize ${if (normalizeOn) "on" else "off"}")
+                    applyGains()
                 }
             }
         }
@@ -808,6 +831,8 @@ class EnginePlayerAdapter(
             pendingSeekMs = 0
         }
         forgetGapless()
+        // A joined or crossfading song is already on [deck]; its gain moves to this song here too.
+        setDeckSong(deck, videoId)
         if (loadedItem?.mediaId != item.mediaId) {
             songBytes = 0
             songHead = null
@@ -923,6 +948,8 @@ class EnginePlayerAdapter(
         val videoId = item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
         val live = LiveStreamRegistry.isLive(videoId)
         lengthMs = urlDuration(url)
+        deck.loudnessId = null
+        deck.gainDb = 0f
         graph.stop()
         if (!stream.load(url, if (live) 0 else pendingSeekMs, playWhenReady)) {
             reportError(ERROR_NO_STREAM, "ERROR_CODE_IO_FILE_NOT_FOUND", "Bad playlist URL for ${item.mediaId}")
@@ -1010,6 +1037,46 @@ class EnginePlayerAdapter(
         poll()
     }
 
+    /** [d] plays [videoId] now: its gain follows that song's loudness (read if not yet known). */
+    private fun setDeckSong(
+        d: Deck,
+        videoId: String,
+    ) {
+        d.loudnessId = videoId
+        loadLoudness(videoId)
+        d.gainDb = gainFor(videoId)
+    }
+
+    private fun gainFor(videoId: String): Float = if (normalizeOn) loudnessGains[videoId] ?: 0f else 0f
+
+    /** The setting or a song's loudness changed: every deck's gain again. */
+    private fun applyGains() {
+        listOfNotNull(deck, fadingOut, spare).forEach { d -> d.loudnessId?.let { d.gainDb = gainFor(it) } }
+    }
+
+    /**
+     * Reads [videoId]'s loudness into [loudnessGains]. Its format row is written before the stream URL reaches the
+     * player (a download's or the engine cache's was written when it first played), so a next song has its gain
+     * well before it starts.
+     */
+    private fun loadLoudness(videoId: String) {
+        val repository = streamRepository ?: return
+        if (videoId in loudnessGains || videoId in loudnessJobs) return
+        loudnessJobs[videoId] =
+            scope.launch {
+                try {
+                    // A stream that never resolves writes no row; stop waiting for it.
+                    val format = withTimeoutOrNull(60_000L) { repository.getFormatFlow(videoId).first { it != null } } ?: return@launch
+                    val db = loudnessGainDb(format.loudnessDb)
+                    loudnessGains[videoId] = db
+                    Logger.i(TAG, "loudness $videoId: ${format.loudnessDb ?: "none"} dB → gain ${db.roundTenth()} dB")
+                    applyGains()
+                } finally {
+                    loudnessJobs.remove(videoId)
+                }
+            }
+    }
+
     private fun newDeck(): Deck = Deck(graph, onChange = { onDeckChange(it) }, onJoin = { d, end -> if (d === deck) onDeckJoined(end) })
 
     /**
@@ -1037,6 +1104,7 @@ class EnginePlayerAdapter(
             gaplessJob?.cancel()
             gaplessJob = null
         }
+        nextId?.let(::loadLoudness)
         if (nextId == null || gaplessFor != null || gaplessJob != null || nextId == gaplessRefused) return
         if (!deck.complete || deck.ended || deck.dry || deck.hasQueued) return
         val ready = prefetch.ready()?.takeIf { it.id == nextId } ?: return
@@ -1119,6 +1187,7 @@ class EnginePlayerAdapter(
             cueJob = null
         }
         if (next == null || nextId == null) return
+        loadLoudness(nextId)
         if (cuedFor != null) return maybeArm()
         if (cueJob != null || nextId == cueRefused) return
         if (!deck.complete || deck.ended || deck.dry) return
@@ -1138,6 +1207,7 @@ class EnginePlayerAdapter(
                 val cued = spare ?: newDeck().also { spare = it }
                 cued.volume = 0f
                 cued.cue(file, ready.complete)
+                setDeckSong(cued, nextId)
                 cuedFor = nextId
                 cuedReady = ready
                 Logger.i(
