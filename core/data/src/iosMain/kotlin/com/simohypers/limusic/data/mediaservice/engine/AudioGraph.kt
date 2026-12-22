@@ -15,6 +15,7 @@ import platform.AVFAudio.AVAudioPlayerNode
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionPortDescription
+import platform.AVFAudio.AVAudioTime
 import platform.AVFAudio.AVAudioUnitEQ
 import platform.AVFAudio.AVAudioUnitTimePitch
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
@@ -24,6 +25,7 @@ import platform.AVFAudio.outputLatency
 import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSURL
 import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
@@ -38,8 +40,9 @@ private const val LATENCY_LOG_STEP_MS = 5L
 private const val FALLBACK_RATE = 48_000.0
 
 /**
- * Owns the `AVAudioEngine`. For now the graph is decks → mix → EQ → time-pitch → main mixer → output; the per-deck
- * gain and limiter of docs/audio-engine.md (Architecture) come with 7.11–7.12. Mix → EQ → time-pitch → main mixer
+ * Owns the `AVAudioEngine`. For now the graph is decks → mix → EQ → time-pitch → main mixer → output, two decks
+ * during a crossfade (7.11: their nodes' own volumes carry the ramp); the per-deck gain and limiter of
+ * docs/audio-engine.md (Architecture) come with 7.12. Mix → EQ → time-pitch → main mixer
  * run at the output's rate, so the EQ's bands are set for the rate it really runs at; the decks connect to the mix
  * in their file's format and the mix converts. The time-pitch unit (7.10) pulls `rate` times as many frames as it
  * puts out, so the decks' player time stays in song time at any speed.
@@ -231,13 +234,23 @@ internal class AudioGraph(
  * the deck's song in place ([onJoin], with the frame the old one ended on): the node never stops, its player time
  * goes on, and the new song's frame 0 is where the old song ended. Anything that stops the node (a seek, a reset,
  * [clear], [dropQueued]) drops the queued song; the node can't unschedule one segment.
+ *
+ * Crossfade (7.11): a second deck [cue]s the next song without playing, [playAt] starts it at a host time worked out
+ * with [hostTimeAt] from the first deck's frame, and [volume] (the node's own, never the user's) carries the ramp.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class Deck(
     private val graph: AudioGraph,
-    private val onChange: () -> Unit,
-    private val onJoin: (endFrame: Long) -> Unit = {},
+    private val onChange: (Deck) -> Unit,
+    private val onJoin: (Deck, endFrame: Long) -> Unit = { _, _ -> },
 ) {
+    /** The node's own volume: the crossfade ramp's (the user's volume is on the main mixer). Kept across a new node. */
+    var volume: Float = 1f
+        set(value) {
+            field = value
+            node.volume = value
+        }
+
     /** Source frames per output frame (time-pitch, 7.10): the latency downstream counts in source frames at this rate. */
     var rate: Double = 1.0
         set(value) {
@@ -333,7 +346,7 @@ internal class Deck(
         this.file = file
         this.complete = complete
         if (dry) restartAt(scheduledEnd) else scheduleMore()
-        onChange()
+        onChange(this)
     }
 
     /**
@@ -371,6 +384,41 @@ internal class Deck(
         restartAt(frame.coerceAtLeast(0))
     }
 
+    /** A new song from its first frame, scheduled but not playing: the next song of a crossfade, until [playAt]. */
+    fun cue(
+        file: AVAudioFile,
+        complete: Boolean,
+    ) {
+        wantPlaying = false
+        load(file, complete, 0)
+    }
+
+    /**
+     * Starts a [cue]d song when the output reaches [hostTime] (now when null), on the sample whatever the main thread
+     * is doing; false when there is nothing scheduled or the engine would not start.
+     */
+    fun playAt(hostTime: ULong?): Boolean {
+        wantPlaying = true
+        if (file == null || ended || dry) return false
+        if (!graph.ensureRunning()) return false
+        if (hostTime == null) node.play() else node.playAtTime(AVAudioTime(hostTime = hostTime))
+        return true
+    }
+
+    /**
+     * The host time at which the node will render [frame] of this song, from its last render (the node's player time
+     * runs at the file's rate times [rate]); null when the node isn't rendering or [frame] is already past.
+     */
+    fun hostTimeAt(frame: Long): ULong? {
+        val nodeTime = node.lastRenderTime ?: return null
+        if (!nodeTime.hostTimeValid) return null
+        val playerTime = node.playerTimeForNodeTime(nodeTime) ?: return null
+        if (!playerTime.sampleTimeValid || playerTime.sampleTime < 0) return null
+        val ahead = frame - (base + playerTime.sampleTime)
+        if (ahead <= 0) return null
+        return nodeTime.hostTime + AVAudioTime.hostTimeForSeconds(ahead / (sampleRate * rate))
+    }
+
     /**
      * Plays when there is something to play; false when the engine would not start. An engine that stopped under
      * the node (paused while idle, an interruption, a route change) starts again from the frame last heard.
@@ -395,6 +443,7 @@ internal class Deck(
         if (rebuilt) {
             generation++
             node = AVAudioPlayerNode()
+            node.volume = volume
             graph.attach(node, format)
         } else {
             graph.connect(node, format)
@@ -438,7 +487,7 @@ internal class Deck(
     }
 
     /** The frame the node is rendering (ahead of the heard one by the latency), or null when it isn't. */
-    private fun renderedFrame(): Long? {
+    fun renderedFrame(): Long? {
         val nodeTime = node.lastRenderTime ?: return null
         val playerTime = node.playerTimeForNodeTime(nodeTime) ?: return null
         if (!playerTime.sampleTimeValid || playerTime.sampleTime < 0) return null
@@ -502,7 +551,7 @@ internal class Deck(
         val file = file ?: return
         if (complete && frame >= file.length) {
             ended = true
-            onChange()
+            onChange(this)
             return
         }
         scheduleMore()
@@ -554,7 +603,7 @@ internal class Deck(
             Logger.i(TAG, "deck: ran dry at ${msFor(end)} ms (fetch behind)")
         }
         positionFrames()
-        onChange()
+        onChange(this)
     }
 
     /** This song's last frame has been heard: the queued one, already playing on the node, is the deck's song now. */
@@ -573,9 +622,15 @@ internal class Deck(
         ended = false
         dry = false
         Logger.i(TAG, "deck: gapless join at frame $endFrame (${msFor(endFrame)} ms)")
-        onJoin(endFrame)
-        onChange()
+        onJoin(this, endFrame)
+        onChange(this)
     }
+}
+
+/** Milliseconds from now to [hostTime], 0 when it has passed (the uptime clock is the host clock in seconds). */
+internal fun msUntilHostTime(hostTime: ULong): Long {
+    val ms = (AVAudioTime.secondsForHostTime(hostTime) - NSProcessInfo.processInfo.systemUptime) * 1000
+    return ms.roundToLong().coerceAtLeast(0)
 }
 
 /** Opens [path] for reading, or null (logged) when AVAudioFile can't. */

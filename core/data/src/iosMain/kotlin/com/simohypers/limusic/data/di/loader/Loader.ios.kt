@@ -38,7 +38,7 @@ actual fun loadMediaService() {
             // engine (phase 7, docs/audio-engine.md); picked at launch only.
             single<MediaPlayerInterface> {
                 val resolver = streamRepositoryResolver(get(), get())
-                if (AudioEngineChoice.advanced()) EnginePlayerAdapter(resolver) else AvPlayerAdapter(resolver)
+                if (AudioEngineChoice.advanced()) EnginePlayerAdapter(resolver, get()) else AvPlayerAdapter(resolver)
             }
             // Lock screen / Control Center; startLimusic() starts it once Koin is up.
             single { NowPlayingCenter(get<MediaPlayerHandler>()) }

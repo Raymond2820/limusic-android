@@ -10,6 +10,7 @@ import com.simohypers.limusic.domain.data.player.GenericPlaybackParameters
 import com.simohypers.limusic.domain.data.player.LiveStreamRegistry
 import com.simohypers.limusic.domain.data.player.PlayerConstants
 import com.simohypers.limusic.domain.data.player.PlayerError
+import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerInterface
 import com.simohypers.limusic.domain.mediaservice.player.MediaPlayerListener
 import com.simohypers.limusic.ktorext.getEngine
@@ -26,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,11 +84,20 @@ private const val TAG = "Engine"
  *
  * Speed and pitch (7.10): [playbackParameters] sets the graph's `AVAudioUnitTimePitch` (bypassed at 1× and 0 cents);
  * the deck's position stays in song time and its latency correction scales with the speed. The stream deck plays at
- * the speed without transpose, as Standard does. No crossfade yet.
+ * the speed without transpose, as Standard does.
+ *
+ * Crossfade (7.11, settings read from [dataStoreManager]): when the rules allow it ([crossfadeNext]: on, not in a
+ * Listen Together room, not repeat-one, not inside an album kept continuous, the next on disk), the next song's head is
+ * [Deck.cue]d on a second deck once this one is all on disk, instead of being queued gaplessly. A second before the
+ * fade is due its start goes on the output's clock (`play(at:)`, from the frame the first deck will be on), so the
+ * overlap starts on the sample; then the decks swap ([deck] is the one coming in), `onMediaItemTransition(AUTO)` goes
+ * out and both decks' own volumes ramp linearly in 50 ms steps until the old one has played its last frame. Pause,
+ * seek, skip, a new queue, an error or an engine reset cut it ([finishFade]: the old one stops, the new one at full).
  */
 @OptIn(ExperimentalForeignApi::class)
 class EnginePlayerAdapter(
     private val resolver: StreamUrlResolver,
+    private val dataStoreManager: DataStoreManager? = null,
 ) : MediaPlayerInterface {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val listeners = mutableListOf<MediaPlayerListener>()
@@ -101,7 +112,11 @@ class EnginePlayerAdapter(
     private val fetcher = RangeFetcher(http, TAG)
     private val cache = EngineCache.shared
     private val graph = AudioGraph { rebuilt -> onEngineReset(rebuilt) }
-    private val deck = Deck(graph, onChange = { onDeckChange() }, onJoin = { onDeckJoined(it) })
+    // The deck of the current song; during a crossfade the one coming in, [fadingOut] the one going out, else [spare]
+    // (made at the first crossfade) holds the next song cued, or nothing.
+    private var deck = newDeck()
+    private var spare: Deck? = null
+    private var fadingOut: Deck? = null
     private val stream = StreamDeck { onStreamChange() }
     private val prefetch = NextPrefetch(resolver, fetcher, cache, scope)
 
@@ -166,6 +181,19 @@ class EnginePlayerAdapter(
     // The loaded song was joined on gaplessly from this (head, engine cache, downloaded file): no resolve, no open.
     private var joinedOrigin: String? = null
 
+    // Crossfade settings (DataStore) and state: the next song cued on [spare], its open in flight, a next that would
+    // not open; the timer that starts the fade at its frame, and the ramp.
+    private var crossfadeOn = false
+    private var crossfadeSettingMs = 5_000L
+    private var crossfadeSkipAlbum = false
+    private var cuedFor: String? = null
+    private var cuedReady: NextPrefetch.Ready? = null
+    private var cueJob: Job? = null
+    private var cueJobFor: String? = null
+    private var cueRefused: String? = null
+    private var armJob: Job? = null
+    private var fadeJob: Job? = null
+
     private var lastState = PlayerConstants.STATE_IDLE
     private var lastPlaying = false
     private var lastLoading = false
@@ -175,6 +203,28 @@ class EnginePlayerAdapter(
             while (isActive) {
                 poll()
                 delay(250)
+            }
+        }
+        // DataStore flows send the value again on every write (any key), hence distinctUntilChanged.
+        dataStoreManager?.let { ds ->
+            scope.launch {
+                ds.crossfadeEnabled.distinctUntilChanged().collect {
+                    crossfadeOn = it == DataStoreManager.TRUE
+                    Logger.i(TAG, "crossfade ${if (crossfadeOn) "on" else "off"}")
+                    poll()
+                }
+            }
+            scope.launch {
+                ds.crossfadeDuration.distinctUntilChanged().collect {
+                    crossfadeSettingMs = it.toLong()
+                    poll()
+                }
+            }
+            scope.launch {
+                ds.crossfadeSkipAlbum.distinctUntilChanged().collect {
+                    crossfadeSkipAlbum = it == DataStoreManager.TRUE
+                    poll()
+                }
             }
         }
     }
@@ -200,6 +250,7 @@ class EnginePlayerAdapter(
     override fun seekTo(positionMs: Long) {
         val target = positionMs.coerceAtLeast(0)
         ended = false
+        cutCrossfade("seek")
         if (onStream) {
             stream.seek(target)
             listeners.forEach { it.onSeeked(target) }
@@ -309,6 +360,7 @@ class EnginePlayerAdapter(
         if (reload || items[currentIndex].mediaId != playingId) {
             moveTo(currentIndex, startPositionMs, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED, force = true)
         } else {
+            finishFade("new queue")
             loadedItem = items[currentIndex]
         }
         playWhenReady?.let { this.playWhenReady = it }
@@ -432,6 +484,7 @@ class EnginePlayerAdapter(
                 }
             } else {
                 resumeJob?.cancel()
+                cutCrossfade("pause")
                 deck.pause()
                 stream.pause()
                 scheduleEngineIdle()
@@ -476,9 +529,11 @@ class EnginePlayerAdapter(
             applyVolume()
         }
 
-    // Crossfade (7.11) and skip silence (7.13, skipped) not yet; kept so callers can set them.
+    // The handler sets these (a Listen Together room; the loaded album); read by [crossfadeNext] on each poll.
     override var crossfadeSuppressed: Boolean = false
     override var albumTrackIds: Set<String> = emptySet()
+
+    // Skip silence (7.13) is skipped for now; kept so callers can set it.
     override var skipSilenceEnabled: Boolean = false
 
     override fun addListener(listener: MediaPlayerListener) {
@@ -492,6 +547,7 @@ class EnginePlayerAdapter(
     override fun release() {
         prefetch.drop()
         unload()
+        spare?.clear()
         listeners.clear()
         scope.cancel()
         stream.clear()
@@ -507,8 +563,40 @@ class EnginePlayerAdapter(
                 "duration ${stream.durationMs()} ms, waiting ${stream.waiting}, ended ${stream.ended}, engine running ${graph.running}"
         } else {
             "engine: ${source?.origin ?: "no source"}, playable ${deck.msFor(deck.playableFrames)} ms" +
-                "${if (deck.complete) " (complete)" else ""}, dry ${deck.dry}, ended ${deck.ended}, running ${graph.running}"
+                "${if (deck.complete) " (complete)" else ""}, dry ${deck.dry}, ended ${deck.ended}, running ${graph.running}" +
+                (cuedFor?.let { ", cued $it" } ?: "") + (if (fadingOut != null) ", crossfading" else "")
         }
+
+    /** The next song's id while it is cued on the second deck for a crossfade (self-tests). */
+    val crossfadeCuedId: String? get() = cuedFor
+
+    /** The fade has been put on the output's clock (self-tests). */
+    val crossfadeArmed: Boolean get() = armJob != null
+
+    /** A fade is running (self-tests). */
+    val crossfading: Boolean get() = fadingOut != null
+
+    /** The decks' own volumes: (going out, coming in) while fading, else (null, the current deck's). */
+    val deckVolumes: Pair<Float?, Float> get() = fadingOut?.volume to deck.volume
+
+    /**
+     * The last crossfade (self-tests): from, to, its length; the frame it was planned to start on and, read on main as
+     * it started, the frame the old deck was rendering and the new deck's frame, each in ms of its own song (equal
+     * offsets from the planned start mean the overlap began on the planned sample).
+     */
+    class CrossfadeInfo(
+        val fromId: String,
+        val toId: String,
+        val fadeMs: Long,
+        val plannedStartMs: Long,
+        val outRenderedMs: Long,
+        val inRenderedMs: Long,
+        val fromLengthMs: Long,
+        val armedAheadMs: Long,
+    )
+
+    var lastCrossfade: CrossfadeInfo? = null
+        private set
 
     /** The time-pitch unit's rate, cents and bypass as it holds them now (self-tests). */
     val timePitchState: Triple<Float, Float, Boolean> get() = graph.timePitchState
@@ -528,6 +616,7 @@ class EnginePlayerAdapter(
         val firstFileKb: Long,
         val origin: String,
         val gapless: Boolean = false,
+        val crossfade: Boolean = false,
     )
 
     var lastStart: StartInfo? = null
@@ -610,7 +699,11 @@ class EnginePlayerAdapter(
      * that headphones pulled out (whose route change pauses us) don't play a moment on the speaker.
      */
     private fun onEngineReset(rebuilt: Boolean) {
+        // Every deck connects again first (a new node after a rebuild), then a fade or a cued next is cut.
         deck.reattach(rebuilt)
+        fadingOut?.reattach(rebuilt)
+        spare?.reattach(rebuilt)
+        cutCrossfade("engine reset")
         applyVolume()
         resumeJob?.cancel()
         if (onStream) return
@@ -668,6 +761,8 @@ class EnginePlayerAdapter(
 
     /** Drops the current song from the deck; the playlist and its index stay, and so does the engine. */
     private fun unload() {
+        cutCrossfade("unload")
+        cueRefused = null
         logSongBytes()
         loadJob?.cancel()
         loadJob = null
@@ -696,10 +791,14 @@ class EnginePlayerAdapter(
     private fun load(
         retry: Boolean = false,
         joined: NextPrefetch.Ready? = null,
+        crossfade: Boolean = false,
     ) {
         val item = currentMediaItem ?: return
         val videoId = item.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
         loadJob?.cancel()
+        // A crossfade's own load keeps the song going out; any other one cuts it.
+        if (!crossfade) cutCrossfade("load")
+        cueRefused = null
         if (joined == null) {
             deck.clear()
             stream.clear()
@@ -726,7 +825,7 @@ class EnginePlayerAdapter(
         resolveMs = if (joined != null) 0 else -1
         firstFileMs = if (joined != null) 0 else -1
         if (joined != null) firstFileKb = joined.bytes / 1024
-        joinedOrigin = joined?.let { "queued ${it.origin}" }
+        joinedOrigin = joined?.let { "${if (crossfade) "crossfade" else "queued"} ${it.origin}" }
         startFrameMs = pendingSeekMs
         startLogged = false
         trimCache()
@@ -763,7 +862,7 @@ class EnginePlayerAdapter(
                 val head = if (src is TrackSource.Stream) cache.sizeOf(cache.part(videoId)) else 0
                 Logger.i(
                     TAG,
-                    "loading ${item.mediaId}${if (retry) " (retry)" else ""}${if (joined != null) " (joined, gapless)" else ""}, " +
+                    "loading ${item.mediaId}${if (retry) " (retry)" else ""}${if (joined != null) if (crossfade) " (crossfading in)" else " (joined, gapless)" else ""}, " +
                         "${src.origin}, dur $lengthMs ms, resolve $resolveMs ms" +
                         if (head > 0) ", ${head / 1024} KB on disk" else "",
                 )
@@ -901,20 +1000,32 @@ class EnginePlayerAdapter(
         reportError(ERROR_PLAYBACK_FAILED, "ERROR_CODE_IO_BAD_HTTP_STATUS", error.message ?: error.toString())
     }
 
-    private fun onDeckChange() {
+    private fun onDeckChange(changed: Deck) {
+        if (changed === fadingOut) {
+            if (changed.ended) finishFade("the song going out played its last frame")
+            return
+        }
+        if (changed !== deck) return
         if (deck.ended && !ended && loadedItem != null) onItemEnded("end of file")
         poll()
     }
+
+    private fun newDeck(): Deck = Deck(graph, onChange = { onDeckChange(it) }, onJoin = { d, end -> if (d === deck) onDeckJoined(end) })
 
     /**
      * Gapless (7.8b): once the current song is all on disk and scheduled, opens what of the next is on disk (the
      * prefetch's [NextPrefetch.ready]) and queues it on the deck; drops what was queued when the next is no longer
      * that song (queue edit, shuffle, repeat-one, a new song loaded). A seek drops it too (the node restarts), and the
-     * next poll queues it again. Crossfade (7.11), when on, will take the place of this.
+     * next poll queues it again. A next that crossfades ([crossfadeTakes]) is not queued here.
      */
     private fun syncGapless() {
         val loaded = loadedItem
-        val next = if (onStream || loaded == null || loaded.mediaId != queue.current?.mediaId || failed) null else nextItem()
+        val next =
+            if (onStream || loaded == null || loaded.mediaId != queue.current?.mediaId || failed || fadingOut != null) {
+                null
+            } else {
+                nextItem()?.takeUnless { crossfadeTakes(loaded, it) }
+            }
         val nextId = next?.mediaId?.removePrefix(MERGING_DATA_TYPE.VIDEO)
         if (gaplessFor != null && (gaplessFor != nextId || !deck.hasQueued)) {
             // Cleared first: dropping may end the song (it was past its last frame), which loads the next from here.
@@ -974,6 +1085,206 @@ class EnginePlayerAdapter(
         gaplessFor = null
         gaplessReady = null
         gaplessRefused = null
+    }
+
+    /**
+     * Whether [next] would crossfade in after [loaded] by the settings and the handler's flags (on, not in a Listen
+     * Together room, not inside an album kept continuous); repeat-one has no next ([nextItem]).
+     */
+    private fun crossfadeTakes(
+        loaded: GenericMediaItem,
+        next: GenericMediaItem,
+    ): Boolean = crossfadeOn && !crossfadeSuppressed && !Crossfade.withinAlbum(crossfadeSkipAlbum, albumTrackIds, loaded.mediaId, next.mediaId)
+
+    /** The song a crossfade would fade into now, or null (none due, the engine elsewhere, or one already running). */
+    private fun crossfadeNext(): GenericMediaItem? {
+        if (onStream || failed || fadingOut != null) return null
+        val loaded = loadedItem ?: return null
+        if (loaded.mediaId != queue.current?.mediaId) return null
+        return nextItem()?.takeIf { crossfadeTakes(loaded, it) }
+    }
+
+    /**
+     * Crossfade (7.11): once the current song is all on disk, cues what of the next is on disk (as [syncGapless] would
+     * queue it) on the second deck, and arms the fade when it is near ([maybeArm]); drops the cue when the next
+     * changes or no longer fades (queue edit, repeat-one, a setting, a Listen Together room). HLS and live songs have
+     * no [NextPrefetch.ready], so they never take part.
+     */
+    private fun syncCrossfade() {
+        val next = crossfadeNext()
+        val nextId = next?.mediaId?.removePrefix(MERGING_DATA_TYPE.VIDEO)
+        if (cuedFor != null && cuedFor != nextId) disarm("the next is now ${nextId ?: "none to fade into"}")
+        if (cueJob != null && cueJobFor != nextId) {
+            cueJob?.cancel()
+            cueJob = null
+        }
+        if (next == null || nextId == null) return
+        if (cuedFor != null) return maybeArm()
+        if (cueJob != null || nextId == cueRefused) return
+        if (!deck.complete || deck.ended || deck.dry) return
+        val ready = prefetch.ready()?.takeIf { it.id == nextId } ?: return
+        val loaded = loadedItem
+        cueJobFor = nextId
+        cueJob =
+            scope.launch {
+                val file = withContext(Dispatchers.IO) { openReady(ready) }
+                cueJob = null
+                if (file == null) {
+                    cueRefused = nextId
+                    Logger.w(TAG, "crossfade: $nextId (${ready.origin}) would not open, it loads when this song ends")
+                    return@launch
+                }
+                if (loadedItem?.mediaId != loaded?.mediaId || crossfadeNext()?.mediaId != next.mediaId || fadingOut != null) return@launch
+                val cued = spare ?: newDeck().also { spare = it }
+                cued.volume = 0f
+                cued.cue(file, ready.complete)
+                cuedFor = nextId
+                cuedReady = ready
+                Logger.i(
+                    TAG,
+                    "crossfade: $nextId cued on the second deck (${ready.origin}, dur ${ready.lengthMs} ms, " +
+                        "${cued.msFor(file.length)} ms on disk, ${cued.formatDescription()})",
+                )
+                maybeArm()
+            }
+    }
+
+    /**
+     * A second before the fade is due (or at once, shorter, after a seek into it), puts the cued deck's start on the
+     * output's clock at the host time the current deck renders the fade's first frame, and starts the fade on main
+     * then. Only while playing with the current song all scheduled; a fade shorter than [Crossfade.MIN_FADE_MS]
+     * doesn't start (the song ends and the next loads as usual).
+     */
+    private fun maybeArm() {
+        val cued = spare ?: return
+        val ready = cuedReady ?: return
+        if (cuedFor == null || armJob != null || fadingOut != null) return
+        if (!playWhenReady || !deck.complete || deck.dry || deck.ended || !graph.running) return
+        val speed = deck.rate.coerceAtLeast(0.1)
+        val rate = deck.sampleRate
+        val end = deck.playableFrames
+        val rendered = deck.renderedFrame() ?: return
+        val nextWallMs = if (ready.lengthMs > 0) (ready.lengthMs / speed).toLong() else 0
+        val fullMs = Crossfade.fadeMs(crossfadeSettingMs, Crossfade.wallMs(end, speed, rate), nextWallMs) ?: return
+        val start = Crossfade.startFrame(end, fullMs, speed, rate)
+        val toStartMs = Crossfade.wallMs(start - rendered, speed, rate)
+        if (toStartMs > Crossfade.ARM_AHEAD_MS) return
+        val leftMs = Crossfade.wallMs(end - rendered, speed, rate)
+        val host = if (toStartMs > 0) deck.hostTimeAt(start) ?: return else null
+        val fadeMs = if (host == null) leftMs.coerceAtMost(fullMs) else fullMs
+        if (fadeMs < Crossfade.MIN_FADE_MS) return
+        if (!cued.playAt(host)) {
+            Logger.w(TAG, "crossfade: the second deck would not start, ${cuedFor} loads when this song ends")
+            cueRefused = cuedFor
+            disarm("would not start")
+            return
+        }
+        val aheadMs = host?.let(::msUntilHostTime) ?: 0
+        val plannedMs = if (host == null) deck.msFor(rendered) else deck.msFor(start)
+        Logger.i(
+            TAG,
+            "crossfade: armed, $fadeMs ms from ${deck.msFor(if (host == null) rendered else start)} of ${deck.msFor(end)} ms, " +
+                "${if (host == null) "now" else "in $aheadMs ms"}",
+        )
+        armJob =
+            scope.launch {
+                delay(aheadMs)
+                armJob = null
+                startFade(fadeMs, plannedMs, aheadMs)
+            }
+    }
+
+    /**
+     * The fade's first frame: the cued deck is playing (on the sample), so it becomes [deck] and the next song the
+     * current one, as on Android at fade start (`onMediaItemTransition(AUTO)`, the lock screen and scrobbler change with
+     * the sound); its source goes on from its head as after a gapless join. Then the ramp, to [finishFade].
+     */
+    private fun startFade(
+        fadeMs: Long,
+        plannedMs: Long,
+        armedAheadMs: Long,
+    ) {
+        val cued = spare ?: return
+        val ready = cuedReady ?: return
+        val cuedId = cuedFor ?: return
+        val out = deck
+        val from = loadedItem
+        val nextIndex = if (repeatMode == PlayerConstants.REPEAT_MODE_ONE) null else queue.next()
+        val nextItem = nextIndex?.let(queue.items::getOrNull)
+        if (from == null || nextIndex == null || nextItem == null || nextItem.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO) != cuedId) {
+            disarm("the next changed as the fade began")
+            return
+        }
+        val outMs = out.renderedFrame()?.let(out::msFor) ?: out.msFor(out.positionFrames())
+        val inMs = cued.renderedFrame()?.let(cued::msFor) ?: 0
+        val fromLengthMs = out.msFor(out.playableFrames)
+        Logger.i(
+            TAG,
+            "crossfade from ${from.mediaId} into ${nextItem.mediaId} over $fadeMs ms: planned at $plannedMs of $fromLengthMs ms, " +
+                "the old deck at $outMs ms, the new at $inMs ms (${ready.origin})",
+        )
+        retireLoadedSong(out.msFor(out.positionFrames()))
+        cuedFor = null
+        cuedReady = null
+        spare = null
+        fadingOut = out
+        deck = cued
+        lastCrossfade = CrossfadeInfo(from.mediaId, nextItem.mediaId, fadeMs, plannedMs, outMs, inMs, fromLengthMs, armedAheadMs)
+        queue.index = nextIndex
+        load(joined = ready, crossfade = true)
+        listeners.forEach { it.onMediaItemTransition(nextItem, PlayerConstants.MEDIA_ITEM_TRANSITION_REASON_AUTO) }
+        listeners.forEach { it.onCrossfadeStateChanged(true) }
+        val steps = Crossfade.steps(fadeMs)
+        fadeJob =
+            scope.launch {
+                for (step in 1..steps) {
+                    delay(Crossfade.STEP_MS)
+                    val (outVolume, inVolume) = Crossfade.ramp(step, steps)
+                    out.volume = outVolume
+                    cued.volume = inVolume
+                }
+                fadeJob = null
+                finishFade("ramp done")
+            }
+        poll()
+    }
+
+    /**
+     * The one teardown of a fade, however it ends (Android's `finishFade`): the deck going out stops and becomes the
+     * spare, the current one plays at full volume. A no-op when no fade runs.
+     */
+    private fun finishFade(why: String) {
+        val out = fadingOut ?: return
+        fadeJob?.cancel()
+        fadeJob = null
+        fadingOut = null
+        out.clear()
+        out.volume = 1f
+        spare = out
+        deck.volume = 1f
+        Logger.i(TAG, "crossfade: done ($why)")
+        listeners.forEach { it.onCrossfadeStateChanged(false) }
+    }
+
+    /** Drops the cued next song and an armed start (the second deck's node stops, so an armed start never plays). */
+    private fun disarm(why: String) {
+        cueJob?.cancel()
+        cueJob = null
+        cueJobFor = null
+        armJob?.cancel()
+        armJob = null
+        if (cuedFor != null) {
+            Logger.i(TAG, "crossfade: cued $cuedFor dropped ($why)")
+            spare?.clear()
+        }
+        cuedFor = null
+        cuedReady = null
+    }
+
+    /** Pause, seek, skip, a load, an error or a reset: a fade running is cut short and a cued next dropped. */
+    private fun cutCrossfade(why: String) {
+        disarm(why)
+        finishFade(why)
     }
 
     /**
@@ -1040,6 +1351,7 @@ class EnginePlayerAdapter(
     ) {
         Logger.e(TAG, message)
         loadJob?.cancel()
+        cutCrossfade("error")
         deck.clear()
         stream.clear()
         onStream = false
@@ -1069,6 +1381,7 @@ class EnginePlayerAdapter(
 
     private fun poll() {
         if (onStream) stream.failure?.let { return onStreamFailed(it) }
+        syncCrossfade()
         syncGapless()
         val state = computeState()
         if (state != lastState) {
@@ -1080,7 +1393,7 @@ class EnginePlayerAdapter(
         if (playing && !onStream) deck.positionFrames()
         // Only once the current song is loaded: while one is being swapped, the queue's next isn't its next yet.
         if (loadedItem != null && loadedItem?.mediaId == queue.current?.mediaId) {
-            prefetch.update(nextItem(), playing, currentPosition, duration, onStream || deck.complete)
+            prefetch.update(nextItem(), playing, currentPosition, duration, onStream || deck.complete, if (crossfadeOn) crossfadeSettingMs else 0)
         }
         if (playing != lastPlaying) {
             lastPlaying = playing
@@ -1097,12 +1410,14 @@ class EnginePlayerAdapter(
             if (!onStream) AudioEngineChoice.engineRendered()
             // A joined song is playing before its source is picked: its start is the join, from what was queued.
             val origin = joinedOrigin ?: source?.origin ?: if (onStream) "stream deck" else "none"
-            val gapless = joinedOrigin != null
-            lastStart = StartInfo(loadedItem?.mediaId.orEmpty(), resolveMs, firstFileMs, firstFileKb, origin, gapless)
+            val crossfade = joinedOrigin?.startsWith("crossfade") == true
+            val gapless = joinedOrigin != null && !crossfade
+            lastStart = StartInfo(loadedItem?.mediaId.orEmpty(), resolveMs, firstFileMs, firstFileKb, origin, gapless, crossfade)
             Logger.i(
                 TAG,
                 "engine start ${loadedItem?.mediaId}: resolve $resolveMs ms, first file $firstFileMs ms ($firstFileKb KB), " +
-                    "first render ≤ ${startMark.elapsedNow().inWholeMilliseconds} ms, $origin" + if (gapless) ", gapless join" else "",
+                    "first render ≤ ${startMark.elapsedNow().inWholeMilliseconds} ms, $origin" +
+                    if (gapless) ", gapless join" else if (crossfade) ", crossfade" else "",
             )
         }
     }
