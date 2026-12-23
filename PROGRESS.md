@@ -11,7 +11,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 - Not yet checked on the iPhone on Advanced: normalization by ear, a live broadcast, wired headphones out.
 - Android build: passes (assembleDebug, 2026-12-23, during 7.14e2b)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
-- In progress: none.
+- In progress: 7.15b, not started (2026-12-23): needs the user at the iPhone. app.log copied off the phone (devicectl reachable): its last Advanced run is 7.14d's battery run (21:28–22:05 UTC), the stored engine is still Standard (launches at 22:05 and 23:18, no `(env)`), no `Uncaught`, no revert, only the known harmless `.part` open warning. Next: the user picks Advanced in Settings and relaunches from the home screen, then works through Final check (7.15); copy app.log for anything after 2026-12-23T23:19Z.
 
 ## Next up
 
@@ -93,6 +93,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-23  7.15b  not started, needs the user at the iPhone; app.log: still Standard, last Advanced run was 7.14d's, no crash or revert
 2026-12-23  7.15a  Release on the iPhone (device-signed, data kept), .ipa builds; checklist in audio-engine.md; stored engine is Standard
 2026-12-23  7.14d  P4 battery met (wireless Power Profiler, 15 min locked): downloads Standard 2.96 / Advanced 2.68 %/hr, Wi-Fi 2.88 / 2.99
 2026-12-23  7.14e3  P5 and P7 met on the iPhone after the marquee window; a cellular seek past the fetched part ran dry 1.4 s
@@ -102,4 +103,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-23  7.14e1  the engine alone holds no extra memory; dry/resumed lines in app.log
 2026-12-22  7.14c  P9 met, P5 and P7 missed (both explained in 7.14e2c/e3), lyrics in sync on both routes
 2026-12-22  7.14b  P1, P2, P3 met on the iPhone; I/O buffer left to iOS
-2026-12-22  7.14a  idle effect units out of the chain
