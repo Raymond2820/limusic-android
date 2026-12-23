@@ -50,6 +50,7 @@ fun startLimusic() {
     // Android's MediaSession: lock screen, Control Center and headphone controls.
     KoinPlatformTools.defaultContext().get().get<NowPlayingCenter>().start()
     maybeSelfTestStream()
+    ScenePerf.start()
     maybeSelfTestPlayer()
     maybeSelfTestQueue()
     maybeSelfTestBackground()
