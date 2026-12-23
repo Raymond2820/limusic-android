@@ -64,7 +64,7 @@ DI is Koin throughout. UI state flows ViewModel → repositories/`MediaServiceHa
 
 # iOS port: instructions for Claude Code
 
-Out of scope for now (see `PROGRESS.md`): CarPlay, the widget, Cast/AirPlay, the QR scanner, the in-app updater, the equalizer and crossfade.
+Out of scope for now (see `PROGRESS.md`): CarPlay, the widget, Cast/AirPlay, the QR scanner, the in-app updater. The equalizer, crossfade and pitch are in scope (phase 7).
 
 ## Goal
 A personal iOS port of Limusic. Android must keep building and working.
