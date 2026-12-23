@@ -38,9 +38,9 @@ private const val ENV = "LIMUSIC_SCENE_PROBE"
 
 /**
  * Debug probe for 7.14e2 (P5: the Classic player with word-synced lyrics drew more on Advanced). With
- * `LIMUSIC_SCENE_PROBE=<seconds per window>` (1 = 5 s) it counts, per window, Metal frames (`CAMetalDrawable.present`
- * and `CAMetalLayer.nextDrawable`, hooked in the ObjC runtime: both read 0 in the simulator, 7.14e2a; a draw lambda
- * on the root node read 0 too, Compose keeps it in a cached layer), recompositions, snapshot applies, and what the player sends the UI: the handler's `simpleMediaState`
+ * `LIMUSIC_SCENE_PROBE=<seconds per window>` (1 = 5 s) it counts, per window, Metal frames (`CMPMetalLayer.nextDrawable`
+ * and `presentDrawable:onDisplay:`, Compose's own layer, hooked in the ObjC runtime; 7.14e2a hooked CAMetalLayer and
+ * read 0; a draw lambda on the root node read 0 too, Compose keeps it in a cached layer), recompositions, snapshot applies, and what the player sends the UI: the handler's `simpleMediaState`
  * (Progress reports, steps between them, any going backwards), `controlState`, and SharedViewModel's
  * `timeline` (emissions, `loading` flips). One `Scene probe:` line per window in app.log. Off (and
  * nothing wrapped) without the variable. The scene comes from `iosAppUITests/PlayerSceneUITests.swift`.
@@ -163,11 +163,15 @@ internal object ScenePerf {
     private val layers = AtomicReference(emptySet<Long>())
     private var original: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> COpaquePointer?>>? = null
 
-    private var presentOriginal: CPointer<CFunction<(COpaquePointer?, COpaquePointer?) -> COpaquePointer?>>? = null
+    private var presentOriginal: CPointer<CFunction<(COpaquePointer?, COpaquePointer?, COpaquePointer?, Long) -> Unit>>? = null
     val presents = AtomicInt(0)
 
+    // Compose 1.12 renders through its own `CMPMetalLayer` (a CAMetalLayer subclass in libCMPUIKitUtils that overrides
+    // `nextDrawable` and presents IOSurfaces itself with `presentDrawable:onDisplay:`), so hooks on CAMetalLayer and
+    // CAMetalDrawable never fire (7.14e2a's zeros). Hook the subclass; CAMetalLayer only if it is missing.
     private fun hookDrawables() {
-        val layer = objc_getClass("CAMetalLayer") as? kotlinx.cinterop.ObjCClass
+        val cmp = objc_getClass("CMPMetalLayer") as? kotlinx.cinterop.ObjCClass
+        val layer = cmp ?: objc_getClass("CAMetalLayer") as? kotlinx.cinterop.ObjCClass
         class_getInstanceMethod(layer, sel_registerName("nextDrawable"))?.let { method ->
             original = method_getImplementation(method)?.reinterpret()
             method_setImplementation(
@@ -178,19 +182,22 @@ internal object ScenePerf {
                 }.reinterpret(),
             )
         }
-        // A drawable handed out by a CAMetalDisplayLink never passes nextDrawable; every one is presented.
-        val drawable = objc_getClass("CAMetalDrawable") as? kotlinx.cinterop.ObjCClass
-        class_getInstanceMethod(drawable, sel_registerName("present"))?.let { method ->
+        // -[CMPMetalLayer presentDrawable:(id)drawable onDisplay:(BOOL)]: the BOOL is forwarded as a whole register.
+        class_getInstanceMethod(cmp, sel_registerName("presentDrawable:onDisplay:"))?.let { method ->
             presentOriginal = method_getImplementation(method)?.reinterpret()
             method_setImplementation(
                 method,
-                staticCFunction { self: COpaquePointer?, cmd: COpaquePointer? ->
+                staticCFunction { self: COpaquePointer?, cmd: COpaquePointer?, drawable: COpaquePointer?, onDisplay: Long ->
                     ScenePerf.presents.incrementAndGet()
-                    ScenePerf.presentOriginal!!.invoke(self, cmd)
+                    ScenePerf.presentOriginal!!.invoke(self, cmd, drawable, onDisplay)
                 }.reinterpret(),
             )
         }
-        Logger.i(TAG, "Scene probe: hooked CAMetalLayer.nextDrawable ${layer != null}, CAMetalDrawable.present ${presentOriginal != null}")
+        Logger.i(
+            TAG,
+            "Scene probe: hooked ${if (cmp != null) "CMPMetalLayer" else "CAMetalLayer"}.nextDrawable ${original != null}, " +
+                "CMPMetalLayer.presentDrawable:onDisplay: ${presentOriginal != null}",
+        )
     }
 
     fun countDrawable(layer: Long) {
