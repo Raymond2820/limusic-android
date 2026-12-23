@@ -280,7 +280,7 @@ What can be tuned if P1 misses: `preferredIOBufferDuration` (larger buffers mean
 - **Standard = today, exactly:** `AvPlayerAdapter` is not edited in phase 7, and with Standard none of the new classes are created. The UI rows the standard engine ignores (EQ, crossfade, pitch, normalize) follow the engine, see below.
 - **Launch canary:** `AudioEngineChoice` sets `engineStarting` before the first `engine.start()` of a run and clears it after the first rendered buffer. Found still set at two launches in a row → switch to Standard and log `audio engine: reverted to standard after failed starts`.
 - **Env override for tests:** `LIMUSIC_ENGINE=standard|advanced` (`SIMCTL_CHILD_…` / `devicectl --environment-variables`) wins over the setting. The existing self-tests (Player, Queue, Background, NowPlaying, Download) run under both.
-- **Default:** Standard until 7.15 decides.
+- **Default:** Advanced since 7.15c (2026-12-23); no stored value means Advanced. Standard stays selectable, and the launch canary still reverts to it.
 
 ### UI: rows follow the engine
 

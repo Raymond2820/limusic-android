@@ -15,7 +15,7 @@ import platform.Foundation.NSUserDefaults
  *   buffer of the run sets it back to 0. Two starts in a row that never rendered (a crash, a hang) → the setting goes
  *   back to Standard at the next launch.
  *
- * Standard is the default until 7.15.
+ * Advanced is the default since 7.15c (2026-12-23): no stored value means Advanced; Standard only when stored.
  */
 object AudioEngineChoice {
     private const val TAG = "Engine"
@@ -50,7 +50,7 @@ object AudioEngineChoice {
     }
 
     /** What the setting says; the running engine may differ until the next launch (see [advanced]). */
-    fun storedAdvanced(): Boolean = defaults.stringForKey(KEY) == ADVANCED
+    fun storedAdvanced(): Boolean = defaults.stringForKey(KEY) != STANDARD
 
     /** The Settings row. A new choice starts with a clean canary. */
     fun setStoredAdvanced(advanced: Boolean) {
