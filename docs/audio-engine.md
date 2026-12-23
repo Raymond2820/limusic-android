@@ -303,6 +303,27 @@ Not touched: `MediaServiceHandlerImpl`, `MediaPlayerInterface`, `DataStoreManage
 - **Simulator self-tests** (env vars, app.log PASS/FAIL, as today): `ENGINE_PROOF` (7.1), the existing Player/Queue/Background/NowPlaying/Download tests with `LIMUSIC_ENGINE=advanced`, plus `ENGINE_START`, `ENGINE_GAPLESS`, `ENGINE_CROSSFADE`, `ENGINE_FX`.
 - **On the iPhone:** the 4.5b list by hand on Advanced, lyrics by ear (speaker + AirPods), crossfade and gapless while locked, Instruments P1–P9.
 
+## Final check (7.15)
+
+On the iPhone, Release, Advanced selected (Settings > Playback > Audio engine; the row reads Advanced and app.log's launch line says `audio engine: advanced` with no `(env)`). Launched from the home screen, not devicectl. Each line: what to do, what counts as fine. Tick in 7.15b with a word on anything odd.
+
+1. **Background and lock:** play, lock; songs advance on their own for a few songs. Fine: no gap beyond the song's own, no stop.
+2. **Lock screen and Control Center:** title, artist, artwork, duration and position right (position may lag ≤ 250 ms after a change); play, pause, next, previous and scrubbing work.
+3. **Seek:** drag the seek bar in the app (into the not-yet-fetched part too). Fine: lands where dragged, songs play to their real end (not cut short, no doubled length).
+4. **AirPods:** buttons (play/pause, next); take one out mid-song (pauses), put it back, play; switch AirPods ↔ speaker in Control Center while playing.
+5. **Interruptions:** a call or FaceTime audio, Siri, a timer/alarm. Fine: pauses and comes back (or can be resumed), still at 48 kHz afterwards.
+6. **Wired headphones out** (if a USB-C/Lightning adapter is at hand): pulling them pauses. Not yet tried on any engine.
+7. **Downloads and offline:** download a song or album, turn on Airplane mode, play it from Library > Downloads, including a gapless album side.
+8. **EQ and AutoEq:** a preset, a dragged band, an AutoEq profile, then off. Fine: audible change, no click or crackle, off is flat.
+9. **Speed and pitch:** 1.25× and pitch +2, then back to 1×/0. Fine: key held at speed, one short gap when the effect first goes in, lyrics still in sync.
+10. **Crossfade:** on at ~5 s, let songs change on their own (locked too). Fine: a smooth overlap; an album plays on continuously.
+11. **Normalization:** Normalize volume on, play a quiet song then a loud one (e.g. an older recording, then a recent pop single). Fine: levels close, no pumping or distortion on the loud one. Not yet heard on the iPhone.
+12. **Lyrics:** word-synced lyrics in sync on the speaker and on AirPods.
+13. **A live broadcast** (if one comes up, e.g. a 24/7 radio stream in search): plays. Untested so far; optional.
+14. **A day of normal use:** whatever you usually play, Wi-Fi and cellular. Fine: no crash, stop, silence or engine fallback. A silent revert to Standard (two failed starts) shows as `audio engine: standard` after a run that was Advanced; the app.log tells.
+
+After the day: copy app.log off the phone (`docs/ios-notes.md`, 7.1's `devicectl device copy from`) and grep `E/`, `dry at`, `audio engine:` (a `reverted to standard` line is the fallback), `Uncaught`.
+
 ## Measurements
 
 Filled in by 7.2 (baselines, bare engine) and 7.14 (final). Each line: date, build, scenario, the numbers, and the command used.

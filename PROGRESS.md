@@ -5,7 +5,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done up to 7.14, only 7.15 left. 6 (native look) abandoned.
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done up to 7.14 and 7.15a; 7.15b (the user's checklist and a day of use) and 7.15c (decision) left. 6 (native look) abandoned.
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Standard is still the default, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: normalization by ear, a live broadcast, wired headphones out.
@@ -15,7 +15,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Next up
 
-7.15 Full test and decision (needs the user at the phone and a day of normal use).
+7.15b The final checklist on the iPhone and a day of normal use (needs the user at the phone).
 
 ## Tasks
 
@@ -29,8 +29,12 @@ Design: `docs/audio-engine.md` (approach A, AVAudioEngine on local files filled 
 7.1–7.12 and 7.14 (a–e) are done; each task's notes are in `docs/ios-history.md`.
 
 - 7.13 Skip silence: skipped for now (decided 2026-12-18); the row stays hidden on iOS. If it comes back: pre-scan per fragment, schedule around silences of ≥ 2 s below −60 dBFS, 20 ms edge ramps (design, Skip silence).
-- [ ] 7.15 Full test and decision: Release .ipa (`scripts/build-ipa.sh`) installed on the iPhone, Advanced selected: the 4.5b list, downloads/offline, EQ/AutoEq, pitch, crossfade, normalization, lyrics, a day of normal use. Then decide with the user whether Advanced becomes the default (Standard stays selectable either way).
-  Done when: checklist confirmed by the user; decision logged; if yes, the default flipped (one line in `AudioEngineChoice`) and the Known issues updated.
+- 7.15 Full test and decision, split 2026-12-23 (it needs a day of use):
+  - [x] 7.15a Release on the iPhone and the checklist: `scripts/build-ipa.sh` builds (31 MB .ipa); the same Release signed for the device (4.9 method, profile to 2026-12-29) installed over the app with devicectl, data kept, launches. Not via SideStore: its re-signed copy is a separate app with an empty library. The stored engine is Standard (7.14d's last run). Checklist: `docs/audio-engine.md`, Final check (7.15).
+  - [ ] 7.15b The checklist by hand (needs the user at the phone): Settings > Playback > Audio engine > Advanced, relaunch from the home screen (app.log `audio engine: advanced`, no `(env)`), then the 14 lines of Final check (7.15) and a day of normal use; then app.log off the phone and the grep listed there. Log each line's result in the history; fix here what misses, or split.
+    Done when: the user confirms the list, app.log shows no revert to Standard and no `Uncaught`.
+  - [ ] 7.15c Decision with the user: does Advanced become the default (Standard stays selectable either way)? If yes, flip the default (one line in `AudioEngineChoice`, its doc comment, and "Standard is still the default" in Current state), update Known issues, run the checks.
+    Done when: decision logged; if yes, the default flipped and the checks pass.
 
 ### Out of scope for now
 CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater. (Equalizer, crossfade and pitch: phase 7.)
@@ -89,6 +93,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-23  7.15a  Release on the iPhone (device-signed, data kept), .ipa builds; checklist in audio-engine.md; stored engine is Standard
 2026-12-23  7.14d  P4 battery met (wireless Power Profiler, 15 min locked): downloads Standard 2.96 / Advanced 2.68 %/hr, Wi-Fi 2.88 / 2.99
 2026-12-23  7.14e3  P5 and P7 met on the iPhone after the marquee window; a cellular seek past the fetched part ran dry 1.4 s
 2026-12-23  7.14e2c  iPhone frames and footprint equal per engine; 7.14c's 232 frames/s was the title marquee, no fix needed
@@ -98,4 +103,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-22  7.14c  P9 met, P5 and P7 missed (both explained in 7.14e2c/e3), lyrics in sync on both routes
 2026-12-22  7.14b  P1, P2, P3 met on the iPhone; I/O buffer left to iOS
 2026-12-22  7.14a  idle effect units out of the chain
-2026-12-22  7.12  normalization on Advanced; by ear on the iPhone left for 7.15
