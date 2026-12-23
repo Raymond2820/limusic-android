@@ -454,6 +454,9 @@ internal class Deck(
     var dry = true
         private set
 
+    /** When a deck with a song went dry (ran out mid-song or seeked past the fetched part), for the resume line. */
+    private var dryMark: TimeSource.Monotonic.ValueTimeMark? = null
+
     val hasSource: Boolean get() = file != null
 
     /** A next song is scheduled after this one. */
@@ -621,6 +624,7 @@ internal class Deck(
         complete = false
         ended = false
         dry = true
+        dryMark = null
         base = 0
         floor = 0
         scheduledEnd = 0
@@ -715,6 +719,10 @@ internal class Deck(
             return
         }
         scheduleMore()
+        if (dry && !complete && dryMark == null) {
+            dryMark = TimeSource.Monotonic.markNow()
+            Logger.i(TAG, "deck: dry at ${msFor(frame)} ms (past the fetched part, ${msFor(file.length)} ms on disk)")
+        }
         if (play && !dry && graph.ensureRunning()) node.play()
     }
 
@@ -726,6 +734,10 @@ internal class Deck(
         schedule(file, start, end, song)
         scheduledEnd = end
         dry = false
+        dryMark?.let {
+            dryMark = null
+            Logger.i(TAG, "deck: resumed after ${it.elapsedNow().inWholeMilliseconds} ms dry, at ${msFor(start)} ms")
+        }
     }
 
     /** Frames [start] to [end] of [file], after whatever is scheduled; the completion says which [forSong] it was. */
@@ -760,6 +772,7 @@ internal class Deck(
             Logger.i(TAG, "deck: played to the end, frame $end")
         } else {
             dry = true
+            dryMark = TimeSource.Monotonic.markNow()
             Logger.i(TAG, "deck: ran dry at ${msFor(end)} ms (fetch behind)")
         }
         positionFrames()
