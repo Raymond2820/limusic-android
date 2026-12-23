@@ -324,6 +324,8 @@ On the iPhone, Release, Advanced selected (Settings > Playback > Audio engine; t
 
 After the day: copy app.log off the phone (`docs/ios-notes.md`, 7.1's `devicectl device copy from`) and grep `E/`, `dry at`, `audio engine:` (a `reverted to standard` line is the fallback), `Uncaught`.
 
+Result (7.15b, 2026-12-23): every line tried was fine by the user; a call, wired headphones and a live broadcast skipped; app.log clean (no revert, `Uncaught`, `E/` or dry). Per line: `docs/ios-history.md`, Log, 7.15b.
+
 ## Measurements
 
 Filled in by 7.2 (baselines, bare engine) and 7.14 (final). Each line: date, build, scenario, the numbers, and the command used.
