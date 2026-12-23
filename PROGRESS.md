@@ -5,7 +5,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` is not merged into `ios-port` yet (43 commits ahead). 6 (native look) abandoned.
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned.
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
@@ -15,7 +15,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Next up
 
-None listed: phase 7 is done. Ask the user what comes next (e.g. merging `audio-engine` into `ios-port`).
+None listed: phase 7 is done and on `ios-port`. Ask the user what comes next.
 
 ## Tasks
 
