@@ -5,17 +5,17 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage, 8.5b restore apply-at-launch, 8.6 old/bad backups end to end and 8.7 Android round trip (emulator ↔ simulator) done (not yet on the iPhone, 8.9).
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage, 8.5b restore apply-at-launch, 8.6 old/bad backups end to end and 8.7 Android round trip (emulator ↔ simulator) and 8.8 swipe-back check done (not yet on the iPhone, 8.9).
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
-- Android build: passes (assembleDebug, 2026-12-24, during 8.7)
+- Android build: passes (assembleDebug, 2026-12-24, during 8.8)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
 - In progress: none.
 
 ## Next up
 
-8.8 Swipe-back check (phase 8, branch `import-backup`).
+8.9 On the iPhone: backup, restore and imports by hand (phase 8, branch `import-backup`; needs the user at the phone).
 
 ## Tasks
 
@@ -50,8 +50,7 @@ Design: `docs/import-backup.md`. Decided 2026-12-23 (user): iOS backups don't in
 
 - [x] 8.6 Older versions and bad files end to end: schema-30 fixture migrated and applied, damaged and newer refused through Settings > Restore, web view after another account's backup. **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
 - [x] 8.7 Android round trip: Android debug-app backup (made-up library, signed out) restored in the simulator, iOS backup restored on Android; rows and typed settings match both ways; fixture `limusic-android.backup`. **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
-- [ ] 8.8 Swipe-back check: see whether edge-swipe back works on iOS now (Compose Navigation's back gesture); update the stale Known issue "PlatformBackHandler (no swipe-back yet)" to say what works and that `PlatformBackHandler` callers are still a no-op.
-  Done when: that Known issue line is accurate.
+- [x] 8.8 Swipe-back check: edge swipe is Compose's back gesture and pops the NavHost; `PlatformBackHandler` callers still no-op (search panel skipped); UI test `BackGestureUITests`. **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
 - [ ] 8.9 On the iPhone (needs the user at the phone): device-signed build, data kept (4.9 method). By hand: back up to iCloud Drive or Files; change something; restore (confirm, close, reopen: data matches, pre-restore copy in Files > On My iPhone > Limusic); restore the Android backup from 8.7; import a Spotify export and a link; cancel each picker. Then app.log off the phone.
   Done when: the user confirms the list; app.log has the `restore:` lines and no `Uncaught`.
 
@@ -101,6 +100,8 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 - Restore and sign-in (8.6): the sign-in web view's cookies (WKWebsiteDataStore) aren't in a backup. After restoring another account's backup, requests go out as the backup's account while the web view keeps the old one; the session refresh won't mix them (it takes the web view's cookies only for the same SAPISID), so once the backup's cookies expire the user signs in again, and the sign-in page starts on the web view's account. Android is the same, by its code (CookieManager isn't in its backup, same SAPISID guard).
 - Spotify import on iOS (8.3): no background service like Android's `SpotifyImportService`, so a long import needs the app in front; the "Building your playlists" screen still says it keeps going if you leave and that a notification shows progress (Android's `spotify_import_keep_browsing_hint`), which is wrong on iOS. No incoming Spotify links (no share extension). StreamRepositoryImpl uses `kotlinx.io.IOException` (same class as java.io on Android).
 
+- Back gesture (8.8): a left-edge swipe is Compose's own iOS back gesture (`ComposeUIViewController`, on by default) and the NavHost pops on it as Android's back does: a pushed page goes back, the Search tab goes to Home (Library untested, same back stack), Home does nothing. `PlatformBackHandler` is still a no-op on iOS, so its callers' in-screen states are skipped: with the search panel open, the swipe pops the Search tab to Home instead of closing the panel (Android closes the panel first); the same goes for track selection, the search in Recently played and dynamic playlists, and the Classic/Immersive player's lyrics or queue view (the player itself is not a NavHost destination; untested there). `BackGestureUITests` pins this; the fix would be Compose's common `BackHandler` in the iOS actual.
+
 - iOS `isSeparableScript` / `isLeftToRight` (composeApp iosMain TextUnicode.ios.kt) approximate java's UnicodeScript / Bidi with code point ranges.
 - Pre-existing, not from the port: the Skip silence setting reaches no player on Android (`MediaServiceHandlerImpl` reads `skipSilent` into a field it never uses; nothing sets `skipSilenceEnabled`). Found while planning phase 7; not fixed on this branch.
 - Immersive's title marquees run forever (`iterations = Int.MAX_VALUE`), so a long title there keeps 120 fps even paused: left as designed. (The paused full player's 120 fps redraw from 7.2b was fixed in 7.2c and measured in 7.2d: 0 frames, 0.75 s/min.)
@@ -111,12 +112,13 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
   Safe defaults, still to implement:
   - Files: photo picker reports "cancelled" (null); `persistPickedImage`, `importFontFile`, `fileFontFamily` return null. The file, folder and save pickers are real since 8.1.
   - Video (phase 4): `MediaPlayerView*` draw an empty Box; aspect ratio null; hasPicture false; `rememberIsInPipMode` false.
-  - Theme/UI: no dynamic colour (default light/dark); SystemBarAppearanceEffect, PlatformBackHandler (no swipe-back yet), KeepScreenBright, FullScreenRotationImmersive (callbacks only), HorizontalScrollBar are no-ops; `currentOrientation` UNSPECIFIED; `toReadableBitmap` returns the bitmap as is; `encodeQr` null.
+  - Theme/UI: no dynamic colour (default light/dark); SystemBarAppearanceEffect, PlatformBackHandler (see Back gesture below), KeepScreenBright, FullScreenRotationImmersive (callbacks only), HorizontalScrollBar are no-ops; `currentOrientation` UNSPECIFIED; `toReadableBitmap` returns the bitmap as is; `encodeQr` null.
   - Device: `rememberDeviceVolumeController` null; `calculateDataFraction` null; `changeLanguageNative`, `pickAudioFilesNative` no-ops; notification permission reports granted.
   - Out of scope: cast (none), QR camera (no camera, permission denied), EQ launcher no-op, updater (`downloadAndInstallApk` null, `preferredAbi` "").
 
 ## Log (last 10)
 
+2026-12-24  8.8  swipe-back: edge swipe pops the NavHost (page → back, tab → Home, Home stays); PlatformBackHandler still no-op (search panel skipped); BackGestureUITests 2/2
 2026-12-24  8.7  Android round trip: emulator backup (seeded, signed out) restored in the simulator, iOS backup on Android; rows + typed settings match both ways; RoundTripSelfTest 1/2/3 PASS
 2026-12-24  8.6  old/bad backups: v30 fixture migrated + applied, damaged/newer refused (live files unchanged, UI test), web view keeps its own account; self-test 1/2/3 PASS
 2026-12-24  8.5b  restore applied at launch: RestoreAtLaunch (swap before Koin, applied.json, rollback, confirm); self-tests 1/2 and crash/3 PASS; iosTest 102/102
@@ -126,4 +128,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-23  8.2  iOS zip: unzipEntries (openZip, zip order, bad zip = "unreadable"), ZipWriter (deflate, no Zip64); iosTest + host ZipInputStream fixture pass
 2026-12-23  8.1  document pickers (open as copy, folder, save = folder + name); PickerSelfTest PASS; UI tests: Restore cancel, Import playlists from a picked JSON
 2026-12-23  8.0  phase 8 designed (docs/import-backup.md): pickers, zip, backup, staged restore, imports; tasks 8.1–8.9; no code changes
-2026-12-23  7.15c  user decided: Advanced is now the iOS default (no stored value = Advanced); Standard selectable, canary kept; checks pass
