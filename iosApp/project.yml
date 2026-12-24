@@ -36,6 +36,9 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: iosApp/Info.plist
+        # With UIFileSharingEnabled (in Info.plist: no INFOPLIST_KEY_ setting exists for it), shows Documents
+        # (pre-restore backups, phase 8) in Files > On My iPhone > Limusic. Nothing else lives there.
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
         OTHER_LDFLAGS: "$(inherited) -framework ComposeApp -lsqlite3"

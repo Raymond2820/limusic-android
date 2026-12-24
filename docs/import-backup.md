@@ -105,7 +105,7 @@ Code: composeApp iosMain `expect/ui/FilePicker.ios.kt`, plus a new `DocumentPick
 - **Cancel or swipe-down**: `onResult(null)`. No toast, nothing else happens, no crash.
 - **Info.plist.** None of the pickers need an Info.plist key or an entitlement (iCloud Drive in the picker needs no iCloud entitlement).
   - `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` are added only so the app's `Documents` folder (the pre-restore backups, §5) shows in Files > On My iPhone > Limusic.
-  - They are set as `INFOPLIST_KEY_*` build settings in `iosApp/project.yml` (XcodeGen; `GENERATE_INFOPLIST_FILE` is already on and merges with `iosApp/Info.plist`).
+  - `LSSupportsOpeningDocumentsInPlace` is an `INFOPLIST_KEY_*` build setting in `iosApp/project.yml`; `UIFileSharingEnabled` is in `iosApp/Info.plist`, since Xcode has no `INFOPLIST_KEY_` for it and drops the setting silently (found in 8.1).
   - `Documents` is unused by the app today, so nothing else is exposed (8.1 checks this).
 - **Download location:** the row is hidden on iOS (shared gate), since downloads can't live in a user folder there.
 - **Not in this phase:** photo picker, custom covers and fonts (follow-ups, §9).
@@ -248,7 +248,7 @@ Everything else is in iosMain: composeApp `expect/ui/` (pickers, `restoreNative`
 Open questions, each checked in the task named:
 - `VACUUM INTO` and `user_version` (8.4). SQLite copies the meta values, but check it on the bundled SQLite.
 - Which IOException DataStore throws on iOS (8.3).
-- Whether XCUITest can reach the document picker's file list (8.1). If not, the self-tests cover the logic and the file pick is checked by hand.
+- Whether XCUITest can reach the document picker's file list (8.1). **Answered in 8.1:** yes, through the picker's Search (a tap on a folder cell does nothing under XCUITest); `PickerUITests` places a fixture in Documents with `LIMUSIC_PICKER_FIXTURE`.
 - The Room open callback in `withMigrationsAndCallbacks` on a staging path (8.5a): no side effects outside the file.
 - `NSFileCoordinator` writes into an iCloud Drive folder that hasn't downloaded yet (8.9 on the phone).
 

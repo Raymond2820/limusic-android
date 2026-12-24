@@ -4,6 +4,7 @@ import com.eygraber.uri.Uri
 import com.simohypers.limusic.appSupportDir
 import com.simohypers.limusic.domain.repository.CacheRepository
 import com.simohypers.limusic.domain.repository.CommonRepository
+import com.simohypers.limusic.expect.ui.PickedFiles
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.SYSTEM
@@ -23,10 +24,17 @@ actual suspend fun restoreNative(
     getData: () -> Unit,
 ): Unit = TODO("iOS: restore from backup")
 
-/** iOS pickers hand back file URLs or paths; read them with okio. */
+/**
+ * iOS pickers hand back file URLs or paths; read them with okio. A picked copy (Caches/picked/<uuid>/) is
+ * removed once read: every caller reads a pick once, straight after the picker.
+ */
 actual suspend fun readPickedFile(uri: Uri): ByteArray {
     val path = requireNotNull(uri.path ?: uri.toString()) { "No path in $uri" }
-    return FileSystem.SYSTEM.read(path.toPath()) { readByteArray() }
+    try {
+        return FileSystem.SYSTEM.read(path.toPath()) { readByteArray() }
+    } finally {
+        PickedFiles.release(path)
+    }
 }
 
 actual suspend fun backupNative(

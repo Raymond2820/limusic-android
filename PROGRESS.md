@@ -5,7 +5,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`), no code yet.
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers done.
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
@@ -15,7 +15,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Next up
 
-8.1 Pickers (phase 8, branch `import-backup`).
+8.2 Zip on iOS (phase 8, branch `import-backup`).
 
 ## Tasks
 
@@ -39,10 +39,9 @@ Design: `docs/audio-engine.md` (approach A, AVAudioEngine on local files filled 
     **Done 2026-12-23:** yes (user). `storedAdvanced()` is `!= standard`; a stored choice is kept. Checks pass.
 
 ### Phase 8: playlist import, backup and restore (branch `import-backup`)
-Design: `docs/import-backup.md`. Decided 2026-12-23 (user): iOS backups don't include downloaded audio; Back up picks a folder first; a restore is staged, applied at the next launch, with a Close Limusic button. Rules for every task: iOS code in iosMain; shared code only as in the design's table (§7); Android unchanged; Info.plist keys as `INFOPLIST_KEY_*` in `iosApp/project.yml`; no crash on cancel; each failure has its own message. Checks for every task that touches code: `:data` and `:composeApp` `compileKotlinIosSimulatorArm64`, `:androidApp:assembleDebug`, host tests of touched modules (composeApp 75/76 expected, AppearanceTest pre-existing), `:data:iosSimulatorArm64Test` when data iosMain changes, plus the task's own "done when".
+Design: `docs/import-backup.md`. Decided 2026-12-23 (user): iOS backups don't include downloaded audio; Back up picks a folder first; a restore is staged, applied at the next launch, with a Close Limusic button. Rules for every task: iOS code in iosMain; shared code only as in the design's table (§7); Android unchanged; Info.plist keys as `INFOPLIST_KEY_*` in `iosApp/project.yml` where Xcode has one, else in `iosApp/Info.plist`; no crash on cancel; each failure has its own message. Checks for every task that touches code: `:data` and `:composeApp` `compileKotlinIosSimulatorArm64`, `:androidApp:assembleDebug`, host tests of touched modules (composeApp 75/76 expected, AppearanceTest pre-existing), `:data:iosSimulatorArm64Test` when data iosMain changes, plus the task's own "done when".
 
-- [ ] 8.1 Pickers (design §2): document picker for open (asCopy, into `Caches/picked/<uuid>/<name>`, cleaned after use and at launch) and folder/save (security-scoped folder kept in a per-run registry); `topViewController()` moved to a shared iosMain helper; hide Download location on iOS; `INFOPLIST_KEY_UIFileSharingEnabled` and `INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace` (check `Documents` holds nothing else).
-  Done when: `PickerSelfTest` (copy and scope on a file outside the sandbox) passes; a UI test opens Settings > Restore and Cancel gives no crash and no toast; Settings > Import data imports a converter JSON fixture picked in the simulator.
+- [x] 8.1 Pickers (design §2): open, folder and save pickers; `Caches/picked/` copies; Download location hidden on iOS; Documents shown in Files. **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
 - [ ] 8.2 Zip on iOS (§3): `unzipEntries` via okio `openZip` on a temp file; `ZipWriter` (raw deflate, CRC and sizes in the local header, no Zip64).
   Done when: iosTest round trip and a java.util.zip fixture pass; a zip written on iOS passes `unzip -t` and a host test reads it through `ZipInputStream`.
 - [ ] 8.3 Spotify import on iOS (§6): remove the 5.5 gate in `LibraryScreen.kt`; `isIoError` helper in `SpotifyImport`; iosTest on an export fixture; find which IOException DataStore throws on iOS (write it into the design).
@@ -89,6 +88,8 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 - `AvPlayerAdapter` ignores pitch (only speed via `defaultRate`), crossfade, skip silence and EQ, so under Standard `audioFeatures()` hides the EQ and crossfade rows in Settings and the pitch row of the speed sheet (7.5); `audioSessionId` is unset; no video.
 - Audio rows on iOS (7.5): `audioFeatures()` shows the EQ row (7.9a), the pitch row (7.10a) the crossfade rows (7.11a) and Normalize volume (7.12, in the iOS Audio group under the engine row) on Advanced; Standard hides all four. The launch canary counts a run that started the engine and was closed before the first buffer rendered as a failed start (two in a row revert to Standard).
 
+- Pickers on iOS (8.1): a picked folder is kept for this run only (no bookmark): after a relaunch, Back up asks for the folder again (by design). Import from Spotify stays hidden until 8.3; Back up and Restore still end in the failed toast until 8.4/8.5. In XCUITest a tap on a folder cell in the picker does nothing; `PickerUITests` finds the file with the picker's Search.
+
 - In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and Settings > Check for updates says up to date. The update settings rows still show on iOS.
 
 - `createBrotliEncoder()` is now nullable; iOS returns null, so `brotli()` (called by Ytmusic and AppleMusicApi) registers nothing there and requests ask for gzip/deflate only.
@@ -113,7 +114,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 - composeApp iOS actuals (composeApp/src/iosMain/...), 1.10. Real: getPlatform, deviceSummary, copyToClipboard, openUrl, Bitmap encode/decode (Skia), getScreenSizeInfo, KeepScreenOn, getPackageName, getFileDir (Application Support), readPickedFile (okio path), pickedFileName, deleteFontFile.
   `TODO()`: only `backupNative` / `restoreNative` (SettingsViewModel.ios.kt); both run in runCatching, so the user sees the "failed" toast.
   Safe defaults, still to implement:
-  - Files: file/folder/photo pickers report "cancelled" (null); `persistPickedImage`, `importFontFile`, `fileFontFamily` return null.
+  - Files: photo picker reports "cancelled" (null); `persistPickedImage`, `importFontFile`, `fileFontFamily` return null. The file, folder and save pickers are real since 8.1.
   - Video (phase 4): `MediaPlayerView*` draw an empty Box; aspect ratio null; hasPicture false; `rememberIsInPipMode` false.
   - Theme/UI: no dynamic colour (default light/dark); SystemBarAppearanceEffect, PlatformBackHandler (no swipe-back yet), KeepScreenBright, FullScreenRotationImmersive (callbacks only), HorizontalScrollBar are no-ops; `currentOrientation` UNSPECIFIED; `toReadableBitmap` returns the bitmap as is; `encodeQr` null.
   - Device: `rememberDeviceVolumeController` null; `calculateDataFraction` null; `changeLanguageNative`, `pickAudioFilesNative` no-ops; notification permission reports granted.
@@ -121,6 +122,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-23  8.1  document pickers (open as copy, folder, save = folder + name); PickerSelfTest PASS; UI tests: Restore cancel, Import playlists from a picked JSON
 2026-12-23  8.0  phase 8 designed (docs/import-backup.md): pickers, zip, backup, staged restore, imports; tasks 8.1–8.9; no code changes
 2026-12-23  7.15c  user decided: Advanced is now the iOS default (no stored value = Advanced); Standard selectable, canary kept; checks pass
 2026-12-23  7.15b  checklist by hand on Advanced: all lines done confirmed fine; call, wired, live skipped; no revert, no Uncaught; one session counted as the day of use
@@ -130,4 +132,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-23  7.14e3  P5 and P7 met on the iPhone after the marquee window; a cellular seek past the fetched part ran dry 1.4 s
 2026-12-23  7.14e2c  iPhone frames and footprint equal per engine; 7.14c's 232 frames/s was the title marquee, no fix needed
 2026-12-23  7.14e2b  simulator frames and footprint with the player open: nothing worse on Advanced
-2026-12-23  7.14e2a  P5 scene as a UI test plus `ScenePerfProbe`: UI state the same on both engines

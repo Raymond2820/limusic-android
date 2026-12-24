@@ -12,6 +12,10 @@
     <true/>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>Limusic saves the lyrics and song cards you create to your photos.</string>
+    <!-- Shows Documents (pre-restore backups, phase 8) in Files > On My iPhone > Limusic. Xcode has no
+         INFOPLIST_KEY_ build setting for it; LSSupportsOpeningDocumentsInPlace is set in project.yml. -->
+    <key>UIFileSharingEnabled</key>
+    <true/>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>

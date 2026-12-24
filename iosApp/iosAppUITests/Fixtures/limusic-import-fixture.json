@@ -1,0 +1,26 @@
+{
+  "songs": [
+    {
+      "videoId": "LmPickFix01",
+      "title": "Picker fixture one",
+      "artistName": ["Limusic Test"],
+      "duration": "3:00",
+      "durationSeconds": 180,
+      "videoType": "MUSIC_VIDEO_TYPE_ATV"
+    },
+    {
+      "videoId": "LmPickFix02",
+      "title": "Picker fixture two",
+      "artistName": ["Limusic Test"],
+      "duration": "4:00",
+      "durationSeconds": 240,
+      "videoType": "MUSIC_VIDEO_TYPE_ATV"
+    }
+  ],
+  "playlists": [
+    {
+      "title": "Picker fixture 8.1",
+      "videoIds": ["LmPickFix01", "LmPickFix02", "LmPickFix03"]
+    }
+  ]
+}

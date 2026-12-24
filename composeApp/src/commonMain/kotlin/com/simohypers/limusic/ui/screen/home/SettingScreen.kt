@@ -1515,42 +1515,46 @@ fun SettingScreen(
                     SettingsSection.DATA -> {
                         SettingGroup(title = stringResource(Res.string.settings_downloads)) {
                             val appStorage = stringResource(Res.string.download_location_app)
-                            SettingItem(
-                                title = stringResource(Res.string.download_location),
-                                navigates = true,
-                                value =
-                                    if (audioFilesRemaining > 0) {
-                                        stringResource(Res.string.download_location_moving, audioFilesRemaining)
-                                    } else {
-                                        audioFilesFolder?.let { audioFilesFolderName(it) } ?: appStorage
+                            // iOS keeps downloads in app storage: there is no folder to move them to.
+                            if (getPlatform() != Platform.iOS) {
+                                SettingItem(
+                                    title = stringResource(Res.string.download_location),
+                                    navigates = true,
+                                    value =
+                                        if (audioFilesRemaining > 0) {
+                                            stringResource(Res.string.download_location_moving, audioFilesRemaining)
+                                        } else {
+                                            audioFilesFolder?.let { audioFilesFolderName(it) } ?: appStorage
+                                        },
+                                    onClick = {
+                                        viewModel.setAlertData(
+                                            SettingAlertState(
+                                                title = runBlocking { getString(Res.string.download_location) },
+                                                message = runBlocking { getString(Res.string.download_location_message) },
+                                                selectOne =
+                                                    SettingAlertState.SelectData(
+                                                        listSelect =
+                                                            listOf(
+                                                                (audioFilesFolder == null) to appStorage,
+                                                                (audioFilesFolder != null) to
+                                                                    runBlocking { getString(Res.string.download_location_folder) },
+                                                            ),
+                                                    ),
+                                                // The folder choice always opens the picker, so it also changes the folder.
+                                                confirm =
+                                                    runBlocking { getString(Res.string.change) } to { state ->
+                                                        if (state.selectOne?.getSelected() != appStorage) {
+                                                            audioFilesPicker.launch()
+                                                        } else if (audioFilesFolder != null) {
+                                                            viewModel.setAudioFilesFolder(null)
+                                                        }
+                                                    },
+                                                dismiss = runBlocking { getString(Res.string.cancel) },
+                                            ),
+                                        )
                                     },
-                                onClick = {
-                                    viewModel.setAlertData(
-                                        SettingAlertState(
-                                            title = runBlocking { getString(Res.string.download_location) },
-                                            message = runBlocking { getString(Res.string.download_location_message) },
-                                            selectOne =
-                                                SettingAlertState.SelectData(
-                                                    listSelect =
-                                                        listOf(
-                                                            (audioFilesFolder == null) to appStorage,
-                                                            (audioFilesFolder != null) to runBlocking { getString(Res.string.download_location_folder) },
-                                                        ),
-                                                ),
-                                            // The folder choice always opens the picker, so it also changes the folder.
-                                            confirm =
-                                                runBlocking { getString(Res.string.change) } to { state ->
-                                                    if (state.selectOne?.getSelected() != appStorage) {
-                                                        audioFilesPicker.launch()
-                                                    } else if (audioFilesFolder != null) {
-                                                        viewModel.setAudioFilesFolder(null)
-                                                    }
-                                                },
-                                            dismiss = runBlocking { getString(Res.string.cancel) },
-                                        ),
-                                    )
-                                },
-                            )
+                                )
+                            }
                             SettingItem(
                                 title = stringResource(Res.string.download_wifi_only),
                                 subtitle = stringResource(Res.string.download_wifi_only_description),
