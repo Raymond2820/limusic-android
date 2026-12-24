@@ -6,6 +6,7 @@ import com.simohypers.limusic.data.repository.playlistCoverKey
 import com.simohypers.limusic.domain.data.entities.ImportMatchEntity
 import com.simohypers.limusic.domain.data.entities.LocalPlaylistEntity
 import com.simohypers.limusic.domain.data.entities.PairSongLocalPlaylist
+import com.simohypers.limusic.domain.data.model.searchResult.songs.Thumbnail
 import com.simohypers.limusic.domain.data.player.PlaybackRefusals
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.utils.toSongEntity
@@ -38,7 +39,6 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
-import okio.IOException
 
 // Spotify import: match a Spotify library to YouTube Music and build the playlists. A port of
 // desktop's `src-tauri/src/import.rs`; [SpotifyReader] reads the source, this decides what each
@@ -89,6 +89,25 @@ data class Pick(
             musicVideoType = videoType,
         )
 }
+
+/**
+ * The song row for an on-phone playlist. A pick has only its thumbnail URL, which `toTrack` drops, and
+ * `Track.toSongEntity` takes the last of the track's thumbnails: given none, it threw "List is empty."
+ * and every import onto this phone stopped at its first playlist.
+ */
+internal fun Pick.toSongEntity() =
+    toSongItem()
+        .toTrack()
+        .copy(thumbnails = thumbnail.ifEmpty { null }?.let { listOf(Thumbnail(height = 0, url = it, width = 0)) })
+        .toSongEntity()
+
+/**
+ * A file error, whichever library threw it. On Native these are separate classes; on the JVM all three are
+ * java.io.IOException. DataStore on iOS throws okio's for a failed write, and its CorruptionException (neither
+ * okio's nor kotlinx-io's there) for a damaged file, which `edit` reads first (docs/import-backup.md §6).
+ */
+internal fun isIoError(e: Throwable): Boolean =
+    e is okio.IOException || e is kotlinx.io.IOException || e is androidx.datastore.core.CorruptionException
 
 fun SongItem.toPick() =
     Pick(
@@ -456,6 +475,8 @@ class SpotifyImport internal constructor(
             return Halt.Cooldown(startCooldown(now()))
         }
         if ((e as? ResponseException)?.response?.status?.value == 401) return Halt.Failed("signed_out")
+        // Not one of ours: the screen shows its bare message, so keep where it came from.
+        Logger.w(TAG, "import stopped: ${e.stackTraceToString()}")
         return Halt.Failed(e.message ?: e.toString())
     }
 
@@ -858,7 +879,7 @@ class SpotifyImport internal constructor(
         finish(g, Phase.DONE)
     }
 
-    private fun songEntities(songs: List<Pick>) = songs.map { it.toSongItem().toTrack().toSongEntity() }
+    private fun songEntities(songs: List<Pick>) = songs.map { it.toSongEntity() }
 
     /** Create the playlist and fill it. Answers the id the UI opens and how many went in. */
     private suspend fun makePlaylist(
@@ -883,7 +904,8 @@ class SpotifyImport internal constructor(
         p.cover?.let {
             try {
                 dataStore.putString(playlistCoverKey(id), it)
-            } catch (e: IOException) {
+            } catch (e: Exception) {
+                if (!isIoError(e)) throw e
                 Logger.w(TAG, "cover not kept: ${e.message}")
             }
         }

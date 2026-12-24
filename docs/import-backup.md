@@ -205,7 +205,8 @@ Every step logs `restore: …` (info) to app.log. No cookie or token value is lo
 - Show the Spotify entry again: remove the 5.5 gate in `LibraryScreen.kt`.
 - File import works once §2 and §3 are in. Link import is shared and needs nothing.
 - Settings > Import data (converter JSON) works once §2 is in.
-- **IOException.** A common helper, `isIoError(e) = e is okio.IOException || e is kotlinx.io.IOException`, replaces the single catch in `SpotifyImport` (catch `Exception`, rethrow if not). On JVM both are `java.io.IOException`, so Android behaves the same. 8.3 also checks which class DataStore really throws on iOS and records it here.
+- **IOException.** A common helper, `isIoError(e) = e is okio.IOException || e is kotlinx.io.IOException`, replaces the single catch in `SpotifyImport` (catch `Exception`, rethrow if not). On JVM both are `java.io.IOException`, so Android behaves the same.
+  - **What DataStore 1.2.1 throws on iOS** (8.3, iosTest `IoErrorTest`, real `PreferenceDataStoreFactory.createWithPath`): a failed write (parent is a file: "Not a directory"; read-only folder: "Permission denied") throws `okio.IOException`, not kotlinx-io's. A damaged file throws `androidx.datastore.core.CorruptionException` (cause `SerializationException`), which on Native is **neither** okio's nor kotlinx-io's `IOException`, and `edit` hits it too because it reads the file first. So the helper is `isIoError(e) = e is okio.IOException || e is kotlinx.io.IOException || e is CorruptionException` (all three are `java.io.IOException` on the JVM). The same holds for backup and restore (§4, §5): catch through `isIoError`, not `okio.IOException` alone.
 - Long imports need the app in front on iOS: there is no counterpart of Android's `SpotifyImportService` (Known issue).
 - Incoming Spotify links (a share extension) stay out of scope. The import screen's paste-a-link card covers it.
 
@@ -216,6 +217,7 @@ Every step logs `restore: …` (info) to app.log. No cookie or token value is lo
 | `composeApp/src/commonMain/.../ui/screen/library/LibraryScreen.kt` | remove the iOS gate on `onImportSpotify` (undo 5.5) | unchanged |
 | `composeApp/src/commonMain/.../ui/screen/home/SettingScreen.kt` | hide "Back up downloads" and "Download location" on iOS (`getPlatform()` gate) | unchanged |
 | `core/data/src/commonMain/.../spotify/SpotifyImport.kt` | catch okio or kotlinx-io `IOException` through a helper | same class on JVM, unchanged |
+| same file (8.3, not planned) | `Pick.toSongEntity()` gives the track the pick's thumbnail: `Track.toSongEntity` took `.last()` of an empty list, so every on-phone import stopped with "List is empty." (found by the 8.3 UI test, a bug on every branch since b4af7831); `haltFor` logs an unexpected exception's stack trace | **fixed on Android too** |
 | `composeApp/src/commonMain/composeResources/values/strings.xml` | new English keys for the iOS backup and restore messages (translations via Weblate) | unused there |
 | `iosApp/project.yml` | `INFOPLIST_KEY_UIFileSharingEnabled: YES`, `INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES` | n/a |
 

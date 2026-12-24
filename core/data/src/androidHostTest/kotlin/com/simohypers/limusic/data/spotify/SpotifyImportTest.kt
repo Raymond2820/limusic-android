@@ -323,6 +323,17 @@ class SpotifyImportTest {
     }
 
     @Test
+    fun pickSongRow() {
+        // An on-phone playlist's song rows: a pick has no thumbnail list, and this threw "List is empty.".
+        val pick = Pick(id = "djV11Xbc914", title = "Take On Me", artists = listOf(Pick.PickArtist("a-ha", "UC1")), album = "Hunting High and Low")
+        val row = pick.copy(thumbnail = "https://lh3.googleusercontent.com/x=w120-h120").toSongEntity()
+        assertEquals("djV11Xbc914", row.videoId)
+        assertEquals(listOf("a-ha"), row.artistName)
+        assertEquals("https://lh3.googleusercontent.com/x=w544-h544", row.thumbnails, "kept, at the larger size")
+        assertNull(pick.toSongEntity().thumbnails)
+    }
+
+    @Test
     fun dataExport() {
         val lists = SpotifyReader.readFile(exportZip(), "my_spotify_data.zip")
         assertEquals(listOf("Liked Songs", "Road trip", "Second", "Tenth"), lists.map { it.name }, "the empty one is dropped")
