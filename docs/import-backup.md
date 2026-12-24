@@ -200,6 +200,8 @@ This runs in `startLimusic()` after file logging starts and **before `startKoin`
 
 Every step logs `restore: …` (info) to app.log. No cookie or token value is logged.
 
+**As built in 8.5b** (`RestoreAtLaunch.kt`): `applied.json` is written *before* the first rename, not after, so a launch killed mid-swap also rolls back. Live files move sidecars first and the database last; a rollback that finds the database in `rollback/` (or `hadDatabase` false) deletes the live database, `-wal` and `-shm` before moving the originals back, so a restored WAL never meets the original database. A failed confirmation (step 2) keeps `applied.json` and asks the user to close Limusic; the next launch rolls back.
+
 ## 6. Imports on iOS
 
 - Show the Spotify entry again: remove the 5.5 gate in `LibraryScreen.kt`.

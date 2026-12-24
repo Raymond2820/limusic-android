@@ -313,6 +313,11 @@
     <string name="restore_failed_no_space">There isn't enough free space to restore this backup. It needs about %1$s.</string>
     <string name="restore_failed_unreadable">Limusic couldn't read that file. (%1$s)</string>
     <string name="restore_failed_pre_restore_copy">Limusic couldn't save a copy of your current data first, so nothing was changed. (%1$s)</string>
+    <string name="restore_finished_title">Restore finished</string>
+    <string name="restore_finished_message">Your library and settings now match the backup. A copy of your earlier data is in Files › On My iPhone › Limusic › Backups.</string>
+    <string name="restore_undone_title">Restore undone</string>
+    <string name="restore_undone_message">Limusic couldn't finish the restore, so your data is as before.</string>
+    <string name="restore_check_failed_message">Limusic couldn't open the restored data. It will close now, and put your earlier data back when you open it again.</string>
     <string name="invalid_language_code">Invalid language code</string>
     <string name="limit_player_cache">Player cache limit</string>
     <string name="unlimited">Unlimited</string>

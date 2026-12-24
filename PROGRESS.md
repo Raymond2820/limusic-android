@@ -5,17 +5,17 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup and 8.5a restore check-and-stage done (nothing applies a staged restore until 8.5b).
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage and 8.5b restore apply-at-launch done (simulator; not yet on the iPhone, 8.9).
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
-- Android build: passes (assembleDebug, 2026-12-23, during 8.5a)
+- Android build: passes (assembleDebug, 2026-12-24, during 8.5b)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
 - In progress: none.
 
 ## Next up
 
-8.5b Restore, apply at launch (phase 8, branch `import-backup`).
+8.6 Older versions and bad files end to end (phase 8, branch `import-backup`).
 
 ## Tasks
 
@@ -46,8 +46,8 @@ Design: `docs/import-backup.md`. Decided 2026-12-23 (user): iOS backups don't in
 - [x] 8.3 Spotify import on iOS (§6): gate removed, `isIoError`, DataStore's IOException found; on-phone import bug fixed (Android too). **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
 - [x] 8.4 Backup on iOS (§4): `IosBackup` (`VACUUM INTO`, DataStore file, `ZipWriter`, coordinated write, free space); "Back up downloads" hidden on iOS; failure alerts. **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
 - [x] 8.5a Restore, check and stage (§5 phase A): `IosRestore.stage` (zip, size, integrity, version, identity hash, dry-run migration, settings), confirmation, pre-restore copy, `pending.json`, Close Limusic. **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
-- [ ] 8.5b Restore, apply at launch (§5 phase B): the swap in `startLimusic` before Koin, confirmation after the first database and DataStore read, rollback, crash safety, "Restore finished" / "Restore undone" messages, `restore:` log lines.
-  Done when: `LIMUSIC_SELFTEST_RESTORE=1` then `=2` passes the round trip (data matches the backup, pre-restore backup holds the changed data) and a `LIMUSIC_RESTORE_CRASH_AFTER_SWAP=1` run rolls back at the next launch.
+- [x] 8.5b Restore, apply at launch (§5 phase B): `RestoreAtLaunch` swap before Koin, `applied.json` + `rollback/`, confirmation after Koin, crash rollback, "Restore finished" / "Restore undone". **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
+
 - [ ] 8.6 Older versions and bad files end to end: a schema-30 fixture through the real restore (migrates, applies); a corrupt and a newer-version backup through the UI path; check the sign-in web view after restoring another account's backup.
   Done when: the self-test passes all three and app.log shows the `restore:` lines.
 - [ ] 8.7 Android round trip on the `Medium_Phone_API_37.0` emulator: an Android debug-app backup (made-up library, signed out) restored in the simulator, then an iOS backup restored on Android (`adb push`, check with `run-as` + sqlite).
@@ -84,7 +84,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 - `AvPlayerAdapter` ignores pitch (only speed via `defaultRate`), crossfade, skip silence and EQ, so under Standard `audioFeatures()` hides the EQ and crossfade rows in Settings and the pitch row of the speed sheet (7.5); `audioSessionId` is unset; no video.
 - Audio rows on iOS (7.5): `audioFeatures()` shows the EQ row (7.9a), the pitch row (7.10a) the crossfade rows (7.11a) and Normalize volume (7.12, in the iOS Audio group under the engine row) on Advanced; Standard hides all four. The launch canary counts a run that started the engine and was closed before the first buffer rendered as a failed start (two in a row revert to Standard).
 
-- Pickers on iOS (8.1): a picked folder is kept for this run only (no bookmark): after a relaunch, Back up asks for the folder again (by design). Back up and Restore still end in the failed toast until 8.4/8.5. In XCUITest a tap on a folder cell in the picker does nothing; `PickerUITests` finds the file with the picker's Search.
+- Pickers on iOS (8.1): a picked folder is kept for this run only (no bookmark): after a relaunch, Back up asks for the folder again (by design). In XCUITest a tap on a folder cell in the picker does nothing; `PickerUITests` finds the file with the picker's Search.
 
 - In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and Settings > Check for updates says up to date. The update settings rows still show on iOS.
 
@@ -108,7 +108,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 - Pre-existing, not from the port: `:composeApp:testAndroidHostTest` has 1 failing test, AppearanceTest (expected DEFAULT, was TOKYO_NIGHT); fails on 64223cb3 too.
 
 - composeApp iOS actuals (composeApp/src/iosMain/...), 1.10. Real: getPlatform, deviceSummary, copyToClipboard, openUrl, Bitmap encode/decode (Skia), getScreenSizeInfo, KeepScreenOn, getPackageName, getFileDir (Application Support), readPickedFile (okio path), pickedFileName, deleteFontFile.
-  `TODO()`: only `backupNative` / `restoreNative` (SettingsViewModel.ios.kt); both run in runCatching, so the user sees the "failed" toast.
+  `TODO()`: none left (`backupNative` real since 8.4, `restoreNative` since 8.5a/8.5b).
   Safe defaults, still to implement:
   - Files: photo picker reports "cancelled" (null); `persistPickedImage`, `importFontFile`, `fileFontFamily` return null. The file, folder and save pickers are real since 8.1.
   - Video (phase 4): `MediaPlayerView*` draw an empty Box; aspect ratio null; hasPicture false; `rememberIsInPipMode` false.
@@ -118,6 +118,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-24  8.5b  restore applied at launch: RestoreAtLaunch (swap before Koin, applied.json, rollback, confirm); self-tests 1/2 and crash/3 PASS; iosTest 102/102
 2026-12-23  8.5a  restore check and stage: IosRestore (zip, size, integrity, version, hash table, dry run, settings), alerts, pre-restore copy, pending.json; iosTest 15 cases pass
 2026-12-23  8.4  iOS backup: IosBackup (VACUUM INTO, user_version 34, coordinated copy, free space), per-reason alerts; self-test, iosTest, picker UI test pass; unzip -t OK
 2026-12-23  8.3  Spotify import on iOS: gate removed, isIoError (DataStore throws okio IOException or CorruptionException); on-phone import "List is empty" fixed; UI tests pass
@@ -127,4 +128,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-23  7.15c  user decided: Advanced is now the iOS default (no stored value = Advanced); Standard selectable, canary kept; checks pass
 2026-12-23  7.15b  checklist by hand on Advanced: all lines done confirmed fine; call, wired, live skipped; no revert, no Uncaught; one session counted as the day of use
 2026-12-23  7.15b  not started, needs the user at the iPhone; app.log: still Standard, last Advanced run was 7.14d's, no crash or revert
-2026-12-23  7.15a  Release on the iPhone (device-signed, data kept), .ipa builds; checklist in audio-engine.md; stored engine is Standard

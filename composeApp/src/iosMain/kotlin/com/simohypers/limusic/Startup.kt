@@ -34,6 +34,8 @@ fun startLimusic() {
     // Offline, back online, Wi-Fi or cellular: retries, cover reloads and Wi-Fi only downloads read it.
     watchConnectivity()
     configLastfm(BuildKonfig.lastfmApiKey, BuildKonfig.lastfmSecret)
+    // A restore staged by the last run is swapped in (or one it didn't finish rolled back) before anything opens.
+    RestoreLaunch.beforeKoin()
     startKoin {
         loadAllModules(
             AppIdentity(
@@ -46,6 +48,8 @@ fun startLimusic() {
         )
         loadKoinModules(viewModelModule)
     }
+    // The restored database and settings must open, or the next launch rolls back.
+    RestoreLaunch.afterKoin()
     // MainActivity's onStart/onStop: the 50 ms position tick that lyrics follow needs it.
     trackAppVisibility()
     // Picked files left by an earlier run (a read that never came, a crash).
@@ -80,4 +84,5 @@ fun startLimusic() {
     maybeSelfTestSkipBytes()
     maybeSelfTestPicker()
     maybeSelfTestBackup()
+    maybeSelfTestRestore()
 }
