@@ -292,6 +292,11 @@
     <string name="removed_from_YouTube_playlist">Removed from YouTube Playlist</string>
     <string name="backup_create_success">Backup create success</string>
     <string name="backup_create_failed">Backup create failed</string>
+    <string name="backup_failed_no_folder">Limusic can only write to a folder picked since it was last opened. Tap Backup and pick the folder again.</string>
+    <string name="backup_failed_no_access">That folder doesn't let Limusic save files. Pick another folder, such as On My iPhone.</string>
+    <string name="backup_failed_no_space">There isn't enough free space for the backup. It needs about %1$s.</string>
+    <string name="backup_failed_read">Limusic couldn't read your library or settings to back them up. (%1$s)</string>
+    <string name="backup_failed_write">The backup couldn't be saved in that folder. (%1$s)</string>
     <string name="invalid_language_code">Invalid language code</string>
     <string name="limit_player_cache">Player cache limit</string>
     <string name="unlimited">Unlimited</string>

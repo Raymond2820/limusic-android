@@ -12,11 +12,13 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import platform.Foundation.NSDate
+import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileModificationDate
 import platform.Foundation.NSURL
 import platform.Foundation.NSUUID
+import platform.Foundation.NSUserDomainMask
 import platform.Foundation.timeIntervalSinceDate
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
@@ -178,7 +180,12 @@ internal fun presentDocumentPicker(
     val picker =
         when (kind) {
             PickKind.File -> UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeItem), asCopy = true)
-            PickKind.Folder -> UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeFolder))
+            PickKind.Folder ->
+                UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeFolder)).apply {
+                    // Start in On My iPhone > Limusic (the app's Documents): one tap on Open saves the backup there.
+                    directoryURL =
+                        NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)
+                }
         }
     picker.allowsMultipleSelection = false
     val delegate = PickerDelegate(onPicked)

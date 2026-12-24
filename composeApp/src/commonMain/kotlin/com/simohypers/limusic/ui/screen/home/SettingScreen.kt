@@ -1899,11 +1899,14 @@ fun SettingScreen(
                                 Text(stringResource(Res.string.import_data_intro), style = typo().bodySmall)
                             },
                         ) {
-                            SettingItem(
-                                title = stringResource(Res.string.backup_downloaded),
-                                subtitle = stringResource(Res.string.backup_downloaded_description),
-                                switch = (backupDownloaded to { viewModel.setBackupDownloaded(it) }),
-                            )
+                            // iOS backups never hold downloaded audio (docs/import-backup.md).
+                            if (getPlatform() != Platform.iOS) {
+                                SettingItem(
+                                    title = stringResource(Res.string.backup_downloaded),
+                                    subtitle = stringResource(Res.string.backup_downloaded_description),
+                                    switch = (backupDownloaded to { viewModel.setBackupDownloaded(it) }),
+                                )
+                            }
                             // Auto Backup (Android only)
                             if (getPlatform() == Platform.Android) {
                                 SettingItem(

@@ -69,7 +69,7 @@ internal fun entryNames(zip: ByteArray): List<String> {
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private fun cachesDir(): Path =
+internal fun cachesDir(): Path =
     (
         NSFileManager.defaultManager
             .URLForDirectory(NSCachesDirectory, NSUserDomainMask, null, true, null)

@@ -3,6 +3,8 @@ import XCTest
 /// 8.1: the document pickers from Settings > Data. Restore's picker cancelled (no crash, no toast); Import
 /// playlists picks `Fixtures/limusic-import-fixture.json`, which the app copies into its Documents at launch
 /// (`LIMUSIC_PICKER_FIXTURE`), from On My iPhone > Limusic, and the result dialog must count it.
+/// 8.4: Backup's folder picker opens in On My iPhone > Limusic; Open saves the backup there (check it with
+/// `unzip -t` in the app's Documents afterwards).
 /// `xcodebuild test ... -only-testing:iosAppUITests/PickerUITests`
 final class PickerUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -38,13 +40,13 @@ final class PickerUITests: XCTestCase {
     }
 
     /// Settings > Data, scrolled until the row titled [title] can be tapped.
-    private func dataRow(_ title: String) -> XCUIElement {
+    private func dataRow(_ title: String, format: String = "label BEGINSWITH %@") -> XCUIElement {
         // Home's settings icon has no label: the rightmost button of the top bar (402 pt wide screen).
         app.coordinate(withNormalizedOffset: CGVector(dx: 374.0 / 402.0, dy: 98.0 / 874.0)).tap()
         Thread.sleep(forTimeInterval: 3)
         any("label BEGINSWITH %@", "Data").tap()
         Thread.sleep(forTimeInterval: 3)
-        let row = any("label BEGINSWITH %@", title)
+        let row = any(format, title)
         for _ in 0..<8 where !(row.exists && row.isHittable) {
             app.swipeUp()
             Thread.sleep(forTimeInterval: 8)
@@ -95,5 +97,22 @@ final class PickerUITests: XCTestCase {
         if !found { dump("import-result-tree") }
         XCTAssertTrue(found, "import result dialog")
         XCTAssertTrue(any("label CONTAINS %@", "1 entries were skipped").exists, "the missing song skipped")
+    }
+
+    func testBackupIntoFiles() {
+        // The row's own subtitle: "Backup" alone also matches the group's title.
+        dataRow("Save your library", format: "label CONTAINS %@").tap()
+        let open = app.buttons["Open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 15), "folder picker's Open")
+        shot("backup-picker")
+        dump("backup-picker-tree")
+        open.tap()
+        // The toasts (a library's own view) don't reliably reach XCUITest; success is checked from the shell:
+        // the file in Documents passes `unzip -t`, app.log has `backup: written into the folder (coordinated)`.
+        shot("backup-result", wait: 5)
+        XCTAssertFalse(app.alerts.firstMatch.exists, "no failure alert")
+        XCTAssertFalse(any("label CONTAINS %@", "Backup create failed").exists, "no failure")
+        XCTAssertFalse(any("label CONTAINS %@", "Include downloaded songs").exists, "Back up downloads hidden on iOS")
+        XCTAssertEqual(app.state, .runningForeground, "app still running")
     }
 }

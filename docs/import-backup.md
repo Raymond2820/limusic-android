@@ -248,7 +248,7 @@ Everything else is in iosMain: composeApp `expect/ui/` (pickers, `restoreNative`
 ## 9. Risks, open questions, follow-ups
 
 Open questions, each checked in the task named:
-- `VACUUM INTO` and `user_version` (8.4). SQLite copies the meta values, but check it on the bundled SQLite.
+- `VACUUM INTO` and `user_version` (8.4). **Answered in 8.4:** the bundled SQLite keeps it (34 in the snapshot).
 - Which IOException DataStore throws on iOS (8.3).
 - Whether XCUITest can reach the document picker's file list (8.1). **Answered in 8.1:** yes, through the picker's Search (a tap on a folder cell does nothing under XCUITest); `PickerUITests` places a fixture in Documents with `LIMUSIC_PICKER_FIXTURE`.
 - The Room open callback in `withMigrationsAndCallbacks` on a staging path (8.5a): no side effects outside the file.
