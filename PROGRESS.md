@@ -5,7 +5,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers done.
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers and 8.2 zip done.
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
@@ -15,7 +15,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Next up
 
-8.2 Zip on iOS (phase 8, branch `import-backup`).
+8.3 Spotify import on iOS (phase 8, branch `import-backup`).
 
 ## Tasks
 
@@ -42,8 +42,7 @@ Design: `docs/audio-engine.md` (approach A, AVAudioEngine on local files filled 
 Design: `docs/import-backup.md`. Decided 2026-12-23 (user): iOS backups don't include downloaded audio; Back up picks a folder first; a restore is staged, applied at the next launch, with a Close Limusic button. Rules for every task: iOS code in iosMain; shared code only as in the design's table (§7); Android unchanged; Info.plist keys as `INFOPLIST_KEY_*` in `iosApp/project.yml` where Xcode has one, else in `iosApp/Info.plist`; no crash on cancel; each failure has its own message. Checks for every task that touches code: `:data` and `:composeApp` `compileKotlinIosSimulatorArm64`, `:androidApp:assembleDebug`, host tests of touched modules (composeApp 75/76 expected, AppearanceTest pre-existing), `:data:iosSimulatorArm64Test` when data iosMain changes, plus the task's own "done when".
 
 - [x] 8.1 Pickers (design §2): open, folder and save pickers; `Caches/picked/` copies; Download location hidden on iOS; Documents shown in Files. **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
-- [ ] 8.2 Zip on iOS (§3): `unzipEntries` via okio `openZip` on a temp file; `ZipWriter` (raw deflate, CRC and sizes in the local header, no Zip64).
-  Done when: iosTest round trip and a java.util.zip fixture pass; a zip written on iOS passes `unzip -t` and a host test reads it through `ZipInputStream`.
+- [x] 8.2 Zip on iOS (§3): `unzipEntries` via okio `openZip`; `ZipWriter`. **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
 - [ ] 8.3 Spotify import on iOS (§6): remove the 5.5 gate in `LibraryScreen.kt`; `isIoError` helper in `SpotifyImport`; iosTest on an export fixture; find which IOException DataStore throws on iOS (write it into the design).
   Done when: in the simulator, Library > New playlist > Import from Spotify > choose file previews the fixture's lists and one small playlist imports locally (network); a pasted link previews.
 - [ ] 8.4 Backup on iOS (§4): `IosBackup` (`VACUUM INTO` snapshot, DataStore file, `ZipWriter`, `NSFileCoordinator` write into the picked folder, free-space check); hide "Back up downloads" on iOS; strings; `LIMUSIC_SELFTEST_BACKUP`.
@@ -103,7 +102,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 - iOS downloads in the background (5.4c2): the simulator refuses the continued processing task (BGTaskScheduler error 1, unavailable), so only the UIKit fallback is tested there; the continued task, its system progress and the ~30 s expiry of the fallback (queue held, goes on when the app is back) are untried until 5.4d on the iPhone. A re-signed bundle id (SideStore) that no longer matches Info.plist's `$(PRODUCT_BUNDLE_IDENTIFIER).downloads` falls back to the UIKit task. The finish notification shows only with the app out of sight, lists failed titles without Android's reasons, and a tap opens the app, not Library > Downloads. Notification permission is asked the first time downloads run in front.
 - iOS downloads (5.4a/b/c1): the retry of a song that failed on the network (`failedOnNetwork`) is not covered by the self-test (it only cuts the network before a failure); a queue left by a killed app restarts via `resumeLeftovers`, not yet tried. `CacheRepository` on iOS reports only the download folder (no player or canvas cache). A file without its `.dur` (downloaded before 5.4b, or a URL without `dur`) plays to AVFoundation's doubled length. Saved covers sit in Coil's disk cache under Caches, which iOS may purge; the once-a-run backfill (5.4c3) fetches them again at the next launch with a network.
 - iOS twins (5.4c3): kept in Application Support/download_twins.tsv (Android: shared preferences). As on Android, twins queued together both download and the next launch's merge keeps the older copy. The backfill's lyrics lookups for a large library run 3 s apart for songs with no lyrics row, so they may take a while after the first launch.
-- `:data` iOS stubs (core/data/src/iosMain/...): proxy auth is a no-op; `getCookies` returns empty (it only feeds the yt-dlp Netscape cookie file, unused on iOS; keeps cookies out of a second file); `unzipEntries` (Spotify export zip) is `TODO()`, unreachable: 5.5 hides the import entry in the new-playlist sheet on iOS, and iOS takes no incoming links, so nothing opens the import screen (okio `openZip` may do if it comes back).
+- `:data` iOS stubs (core/data/src/iosMain/...): proxy auth is a no-op; `getCookies` returns empty (it only feeds the yt-dlp Netscape cookie file, unused on iOS; keeps cookies out of a second file); the Spotify import stays hidden on iOS (5.5 gate in the new-playlist sheet) until 8.3, though `unzipEntries` works since 8.2.
 - SpotifyImport catches `okio.IOException` only around a DataStore write (the cover kept after creating a YouTube playlist), not network calls (those go through `haltFor`, by HTTP status). On iOS okio's and kotlinx-io's IOException are separate classes, so a DataStore failure there may escape and fail a playlist already created on YouTube (a retry creates it again). Fix planned in 8.3. StreamRepositoryImpl now uses `kotlinx.io.IOException` (same class as java.io on Android).
 
 - iOS `isSeparableScript` / `isLeftToRight` (composeApp iosMain TextUnicode.ios.kt) approximate java's UnicodeScript / Bidi with code point ranges.
@@ -122,6 +121,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-23  8.2  iOS zip: unzipEntries (openZip, zip order, bad zip = "unreadable"), ZipWriter (deflate, no Zip64); iosTest + host ZipInputStream fixture pass
 2026-12-23  8.1  document pickers (open as copy, folder, save = folder + name); PickerSelfTest PASS; UI tests: Restore cancel, Import playlists from a picked JSON
 2026-12-23  8.0  phase 8 designed (docs/import-backup.md): pickers, zip, backup, staged restore, imports; tasks 8.1–8.9; no code changes
 2026-12-23  7.15c  user decided: Advanced is now the iOS default (no stored value = Advanced); Standard selectable, canary kept; checks pass
@@ -131,4 +131,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-23  7.14d  P4 battery met (wireless Power Profiler, 15 min locked): downloads Standard 2.96 / Advanced 2.68 %/hr, Wi-Fi 2.88 / 2.99
 2026-12-23  7.14e3  P5 and P7 met on the iPhone after the marquee window; a cellular seek past the fetched part ran dry 1.4 s
 2026-12-23  7.14e2c  iPhone frames and footprint equal per engine; 7.14c's 232 frames/s was the title marquee, no fix needed
-2026-12-23  7.14e2b  simulator frames and footprint with the player open: nothing worse on Advanced

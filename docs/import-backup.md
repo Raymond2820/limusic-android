@@ -114,9 +114,9 @@ Code: composeApp iosMain `expect/ui/FilePicker.ios.kt`, plus a new `DocumentPick
 
 Code: core/data iosMain.
 
-- **`unzipEntries(bytes, wanted)`** (`spotify/Unzip.ios.kt`): write the bytes to a temp file in Caches, then `FileSystem.SYSTEM.openZip(path)`, list the entries in zip order and read the wanted ones. Delete the temp file in `finally`. A bad zip throws, which `SpotifyReader` reports as "unreadable" through its existing paths. 8.2 checks the exact message.
+- **`unzipEntries(bytes, wanted)`** (`spotify/Unzip.ios.kt`): write the bytes to a temp file in Caches, then `FileSystem.SYSTEM.openZip(path)`, list the entries in zip order and read the wanted ones. Delete the temp file in `finally`. A bad zip makes okio throw an `IOException`, which `unzipEntries` turns into `SpotifyError("unreadable")` (8.2: otherwise the screen would show okio's own text). Names come from the central directory, in zip order, because okio's index is sorted by name.
 - **`ZipWriter`** (`backup/ZipWriter.kt`, new): a minimal writer for the backup.
-  - Each entry is deflated (method 8, raw deflate: okio `Deflater(nowrap = true)` with `DeflaterSink`) into a temp file, with its CRC-32 counted while it is read (okio's, or zlib's `crc32` from `platform.zlib` if okio's is internal).
+  - Each entry is deflated (method 8, raw deflate: okio `Deflater(nowrap = true)` with `DeflaterSink`) into a temp file, with its CRC-32 counted while it is read (zlib's `crc32` from `platform.zlib`: okio's CRC32 is internal). API (8.2): `ZipWriter.write(target, tempDir) { addFile(name, path); addBytes(name, bytes) }`; a failure deletes the target; over 4 GB throws `ZipTooLargeException`.
   - Then the local header goes out with CRC and both sizes (no data descriptor, flag 0x0800 for UTF-8 names), followed by the data, the central directory and the end record.
   - java.util.zip's `ZipInputStream` (Android restore) and okio's `openZip` both read this layout.
   - No Zip64: without downloads, a backup is a few MB. An entry or archive over 4 GB fails with a clear message.
