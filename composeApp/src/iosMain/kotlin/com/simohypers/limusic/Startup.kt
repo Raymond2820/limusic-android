@@ -5,11 +5,18 @@ import com.simohypers.limusic.common.watchConnectivity
 import com.simohypers.limusic.data.di.loader.loadAllModules
 import com.simohypers.limusic.data.mediaservice.NowPlayingCenter
 import com.simohypers.limusic.di.viewModelModule
+import com.simohypers.limusic.domain.manager.DataStoreManager
+import com.simohypers.limusic.expect.PlayerHaptics
 import com.simohypers.limusic.data.backup.IosBackup
 import com.simohypers.limusic.data.backup.IosRestore
 import com.simohypers.limusic.expect.ui.PickedFiles
 import com.simohypers.limusic.lastfm.configLastfm
 import com.simohypers.limusic.logger.Logger
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.koin.core.context.loadKoinModules
 import org.koin.core.context.startKoin
 import org.koin.mp.KoinPlatformTools
@@ -50,6 +57,9 @@ fun startLimusic() {
     }
     // The restored database and settings must open, or the next launch rolls back.
     RestoreLaunch.afterKoin()
+    // The "Haptic feedback" switch, read once here and then kept by Settings: taps read a field, so nothing
+    // follows DataStore for it while music plays.
+    readHapticsSetting()
     // MainActivity's onStart/onStop: the 50 ms position tick that lyrics follow needs it.
     trackAppVisibility()
     // Picked files left by an earlier run (a read that never came, a crash).
@@ -87,4 +97,12 @@ fun startLimusic() {
     maybeSelfTestRestore()
     maybeSelfTestOldBackup()
     maybeSelfTestRoundTrip()
+}
+
+@OptIn(DelicateCoroutinesApi::class)
+private fun readHapticsSetting() {
+    val settings = KoinPlatformTools.defaultContext().get().get<DataStoreManager>()
+    GlobalScope.launch(Dispatchers.Main) {
+        PlayerHaptics.enabled = settings.hapticFeedback.first() != DataStoreManager.FALSE
+    }
 }

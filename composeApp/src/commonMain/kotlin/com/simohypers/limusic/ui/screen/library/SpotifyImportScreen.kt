@@ -86,6 +86,8 @@ import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.expect.copyToClipboard
 import com.simohypers.limusic.expect.openUrl
 import com.simohypers.limusic.expect.ui.filePickerResult
+import com.simohypers.limusic.Platform
+import com.simohypers.limusic.getPlatform
 import com.simohypers.limusic.ui.component.ActionButton
 import com.simohypers.limusic.ui.component.Chip
 import com.simohypers.limusic.ui.component.LimusicLoader
@@ -169,6 +171,7 @@ import limusic.composeapp.generated.resources.spotify_import_failed_hint
 import limusic.composeapp.generated.resources.spotify_import_failed_title
 import limusic.composeapp.generated.resources.spotify_import_imported_from
 import limusic.composeapp.generated.resources.spotify_import_keep_browsing_hint
+import limusic.composeapp.generated.resources.spotify_import_keep_browsing_hint_ios
 import limusic.composeapp.generated.resources.spotify_import_keep_updated
 import limusic.composeapp.generated.resources.spotify_import_keep_updated_desc
 import limusic.composeapp.generated.resources.spotify_import_keep_updated_line
@@ -313,6 +316,10 @@ fun SpotifyImportScreen(
 }
 
 // --- pieces ------------------------------------------------------------------------------------
+
+// iOS has no background service like Android's SpotifyImportService: the import keeps going while Limusic is open, not behind it.
+private val keepBrowsingHint
+    get() = if (getPlatform() == Platform.iOS) Res.string.spotify_import_keep_browsing_hint_ios else Res.string.spotify_import_keep_browsing_hint
 
 @Composable
 private fun Hint(
@@ -714,7 +721,7 @@ private fun JobView(
                 Spacer(Modifier.height(4.dp))
                 ThickProgress(if (s.step.second == 0) 0f else s.step.first.toFloat() / s.step.second)
                 Spacer(Modifier.height(4.dp))
-                Hint(stringResource(Res.string.spotify_import_keep_browsing_hint), align = TextAlign.Center)
+                Hint(stringResource(keepBrowsingHint), align = TextAlign.Center)
             }
         Phase.DONE -> DoneView(s, viewModel, navController)
         Phase.FAILED ->
@@ -812,7 +819,7 @@ private fun MatchingView(
             }
         }
         if (!s.auto) {
-            Note(LimusicIcons.Info, stringResource(Res.string.spotify_import_keep_browsing_hint), stringResource(Res.string.spotify_import_pace_hint))
+            Note(LimusicIcons.Info, stringResource(keepBrowsingHint), stringResource(Res.string.spotify_import_pace_hint))
             Spacer(Modifier.height(4.dp))
             WideOutlinedButton(stringResource(Res.string.spotify_import_stop), onClick = viewModel::stop)
         }

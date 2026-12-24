@@ -98,6 +98,49 @@ final class WalkthroughUITests: XCTestCase {
         shot("audio-engine-advanced", wait: 2)
     }
 
+    /// 9.3/9.4: Settings > Appearance has the iOS-only "Haptic feedback" switch; Settings > About has no updater rows.
+    func testHapticsAndUpdaterRows() {
+        Thread.sleep(forTimeInterval: 8)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 374.0 / 402.0, dy: 98.0 / 874.0)).tap()
+        Thread.sleep(forTimeInterval: 3)
+        func label(_ format: String, _ arg: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: format, arg)).firstMatch
+        }
+        label("label BEGINSWITH %@", "Appearance").tap()
+        Thread.sleep(forTimeInterval: 3)
+        let haptics = label("label CONTAINS %@", "Haptic feedback")
+        for _ in 0..<6 where !haptics.isHittable {
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 8)
+        }
+        shot("settings-appearance-haptics", wait: 1)
+        dump("settings-appearance")
+        XCTAssertTrue(haptics.exists, "Haptic feedback row")
+
+        app.terminate()
+        app.launch()
+        Thread.sleep(forTimeInterval: 8)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 374.0 / 402.0, dy: 98.0 / 874.0)).tap()
+        Thread.sleep(forTimeInterval: 3)
+        let about = label("label BEGINSWITH %@", "About")
+        for _ in 0..<4 where !about.isHittable {
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 8)
+        }
+        about.tap()
+        Thread.sleep(forTimeInterval: 3)
+        let whatsNew = label("label CONTAINS %@", "What")
+        for _ in 0..<6 where !whatsNew.isHittable {
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 8)
+        }
+        shot("settings-about-updates", wait: 1)
+        dump("settings-about")
+        XCTAssertTrue(whatsNew.exists, "What's new row")
+        XCTAssertFalse(label("label CONTAINS %@", "Check for updates").exists, "Check for updates shows on iOS")
+        XCTAssertFalse(label("label CONTAINS %@", "Beta versions").exists, "Beta versions shows on iOS")
+    }
+
     func testPlaylistFromHome() {
         Thread.sleep(forTimeInterval: 8)
         app.swipeUp()

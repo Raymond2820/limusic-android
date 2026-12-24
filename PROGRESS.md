@@ -5,17 +5,17 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage, 8.5b restore apply-at-launch, 8.6 old/bad backups end to end and 8.7 Android round trip (emulator ↔ simulator) 8.8 swipe-back check and 8.9 on the iPhone (Release, by hand) done: phase 8 done, not yet merged into `ios-port`.
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage, 8.5b restore apply-at-launch, 8.6 old/bad backups end to end and 8.7 Android round trip (emulator ↔ simulator) 8.8 swipe-back check and 8.9 on the iPhone (Release, by hand) done: phase 8 done and in `ios-port`. 9 (polish, branch `ios-polish`): 9.1–9.5 done in code and checked in the simulator; 9.4b (haptics by hand on the iPhone) waits for the user.
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
-- Android build: passes (assembleDebug, 2026-12-24, during 8.8)
+- Android build: passes (assembleDebug, 2026-12-24, during 9.x)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
-- In progress: none.
+- In progress: 9.4b haptics by hand on the iPhone (Debug build installed 2026-12-24; needs the user at the phone).
 
 ## Next up
 
-No unchecked task left: phase 8 is done. The user picks what comes next (e.g. merge `import-backup` into `ios-port`, or the Advanced checks not yet done on the iPhone, under Current state).
+9.4b (the user tries the haptics on the iPhone). After it: merge `ios-polish` into `ios-port`; then the user picks (e.g. the Advanced checks not yet done on the iPhone, under Current state).
 
 ## Tasks
 
@@ -53,6 +53,18 @@ Design: `docs/import-backup.md`. Decided 2026-12-23 (user): iOS backups don't in
 - [x] 8.8 Swipe-back check: edge swipe is Compose's back gesture and pops the NavHost; `PlatformBackHandler` callers still no-op (search panel skipped); UI test `BackGestureUITests`. **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
 - [x] 8.9 On the iPhone by hand: back up, change, restore (pre-restore copy), Android backup restored, Spotify export and link, pickers cancelled; app.log has the `restore:` lines, no `Uncaught`. **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
 
+### Phase 9: polish (branch `ios-polish`)
+Asked 2026-12-24 (user): small iOS-only fixes; Android unchanged. Checks as phase 8, plus `BackGestureUITests` and `WalkthroughUITests/testHapticsAndUpdaterRows`.
+
+- [x] 9.1 Swipe-back in-screen states: `PlatformBackHandler` on iOS = Compose's common `BackHandler`; the edge swipe closes the search panel, selection, the in-list searches and the player's lyrics/queue view before popping. `BackGestureUITests` updated (panel closes then Home; lyrics → player). **Done 2026-12-24.**
+- [x] 9.2 Spotify import hint: iOS shows `spotify_import_keep_browsing_hint_ios` (keep Limusic open) instead of the background-service/notification text. **Done 2026-12-24.**
+- [x] 9.3 In-app updater rows hidden in Settings on iOS (`inAppUpdatesSupported`); What's new stays. **Done 2026-12-24.**
+- 9.4 Haptics, split 2026-12-24 (the feel needs the phone):
+  - [x] 9.4a `expect object PlayerHaptics` (iOS: light impact for play/pause/next/previous, selection tick on seek grab and on release if moved, generators made once and prepared; Android no-op), hooked in the full player's shared actions (Classic, M3 Expressive, Immersive) and the mini player; Settings > Appearance > Player "Haptic feedback" (iOS only, on by default, DataStore `haptic_feedback`); read once at launch, so nothing runs while playing locked. **Done 2026-12-24.**
+  - [ ] 9.4b By hand on the iPhone (Debug build): with Haptic feedback on, each of play/pause, next, previous gives one light tap in Classic, M3 Expressive and Immersive (Settings > Appearance > Player style), and the mini player's play/pause and next too; grabbing the seek bar ticks once, dragging is silent, letting go elsewhere ticks once, a tap on the bar ticks once; with the switch off nothing is felt (also after a relaunch); with iOS Settings > Sounds & Haptics > System Haptics off nothing is felt. Then say whether a tick while dragging (e.g. every 10 s of the song) would feel better.
+    Done when: the user confirms each line (or asks for changes).
+- [x] 9.5 Portrait only: `INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait` in project.yml (honoured; the built Info.plist lists only Portrait); nothing on iOS rotates by itself; note in `docs/ios-notes.md`. **Done 2026-12-24.**
+
 ### Out of scope for now
 CarPlay, home-screen widget, Cast/AirPlay, QR scanner, in-app updater. (Equalizer, crossfade and pitch: phase 7.)
 - Native iOS look (SwiftUI tab bar, Liquid Glass): tried as phase 6 and abandoned on 2026-12-17; don't propose it again unless I ask.
@@ -82,7 +94,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 - Pickers on iOS (8.1): a picked folder is kept for this run only (no bookmark): after a relaunch, Back up asks for the folder again (by design). In XCUITest a tap on a folder cell in the picker does nothing; `PickerUITests` finds the file with the picker's Search.
 
-- In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and Settings > Check for updates says up to date. The update settings rows still show on iOS.
+- In-app updater: `inAppUpdatesSupported` (composeApp expect/AppUpdate.kt) is false on iOS, so `Updater.findUpdate` returns null: no banner, and the update rows are hidden in Settings (9.3; What's new stays).
 
 - `createBrotliEncoder()` is now nullable; iOS returns null, so `brotli()` (called by Ytmusic and AppleMusicApi) registers nothing there and requests ask for gzip/deflate only.
 
@@ -97,9 +109,9 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 - iOS twins (5.4c3): kept in Application Support/download_twins.tsv (Android: shared preferences). As on Android, twins queued together both download and the next launch's merge keeps the older copy. The backfill's lyrics lookups for a large library run 3 s apart for songs with no lyrics row, so they may take a while after the first launch.
 - `:data` iOS stubs (core/data/src/iosMain/...): proxy auth is a no-op; `getCookies` returns empty (it only feeds the yt-dlp Netscape cookie file, unused on iOS; keeps cookies out of a second file).
 - Restore and sign-in (8.6): the sign-in web view's cookies (WKWebsiteDataStore) aren't in a backup. After restoring another account's backup, requests go out as the backup's account while the web view keeps the old one; the session refresh won't mix them (it takes the web view's cookies only for the same SAPISID), so once the backup's cookies expire the user signs in again, and the sign-in page starts on the web view's account. Android is the same, by its code (CookieManager isn't in its backup, same SAPISID guard).
-- Spotify import on iOS (8.3): no background service like Android's `SpotifyImportService`, so a long import needs the app in front; the "Building your playlists" screen still says it keeps going if you leave and that a notification shows progress (Android's `spotify_import_keep_browsing_hint`), which is wrong on iOS. No incoming Spotify links (no share extension). StreamRepositoryImpl uses `kotlinx.io.IOException` (same class as java.io on Android).
+- Spotify import on iOS (8.3): no background service like Android's `SpotifyImportService`, so a long import needs the app in front; since 9.2 the screen says so (`spotify_import_keep_browsing_hint_ios`). No incoming Spotify links (no share extension). StreamRepositoryImpl uses `kotlinx.io.IOException` (same class as java.io on Android).
 
-- Back gesture (8.8): a left-edge swipe is Compose's own iOS back gesture (`ComposeUIViewController`, on by default) and the NavHost pops on it as Android's back does: a pushed page goes back, the Search tab goes to Home (Library untested, same back stack), Home does nothing. `PlatformBackHandler` is still a no-op on iOS, so its callers' in-screen states are skipped: with the search panel open, the swipe pops the Search tab to Home instead of closing the panel (Android closes the panel first); the same goes for track selection, the search in Recently played and dynamic playlists, and the Classic/Immersive player's lyrics or queue view (the player itself is not a NavHost destination; untested there). `BackGestureUITests` pins this; the fix would be Compose's common `BackHandler` in the iOS actual.
+- Back gesture (8.8, 9.1): a left-edge swipe is Compose's own iOS back gesture (`ComposeUIViewController`, on by default). Since 9.1 `PlatformBackHandler` is Compose's `BackHandler`, so in-screen states close first, as on Android; checked in the UI test for the search panel and the Classic lyrics view only (selection, the in-list searches, Immersive's views and the queue view go through the same handler, untested). The Library tab's pop is untested. A swipe on the full player itself (not a NavHost destination) is untested.
 
 - iOS `isSeparableScript` / `isLeftToRight` (composeApp iosMain TextUnicode.ios.kt) approximate java's UnicodeScript / Bidi with code point ranges.
 - Pre-existing, not from the port: the Skip silence setting reaches no player on Android (`MediaServiceHandlerImpl` reads `skipSilent` into a field it never uses; nothing sets `skipSilenceEnabled`). Found while planning phase 7; not fixed on this branch.
@@ -111,12 +123,13 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
   Safe defaults, still to implement:
   - Files: photo picker reports "cancelled" (null); `persistPickedImage`, `importFontFile`, `fileFontFamily` return null. The file, folder and save pickers are real since 8.1.
   - Video (phase 4): `MediaPlayerView*` draw an empty Box; aspect ratio null; hasPicture false; `rememberIsInPipMode` false.
-  - Theme/UI: no dynamic colour (default light/dark); SystemBarAppearanceEffect, PlatformBackHandler (see Back gesture below), KeepScreenBright, FullScreenRotationImmersive (callbacks only), HorizontalScrollBar are no-ops; `currentOrientation` UNSPECIFIED; `toReadableBitmap` returns the bitmap as is; `encodeQr` null.
+  - Theme/UI: no dynamic colour (default light/dark); SystemBarAppearanceEffect, KeepScreenBright, FullScreenRotationImmersive (callbacks only), HorizontalScrollBar are no-ops; `currentOrientation` UNSPECIFIED; `toReadableBitmap` returns the bitmap as is; `encodeQr` null.
   - Device: `rememberDeviceVolumeController` null; `calculateDataFraction` null; `changeLanguageNative`, `pickAudioFilesNative` no-ops; notification permission reports granted.
   - Out of scope: cast (none), QR camera (no camera, permission denied), EQ launcher no-op, updater (`downloadAndInstallApk` null, `preferredAbi` "").
 
 ## Log (last 10)
 
+2026-12-24  9.1–9.5  polish: back handler, Spotify hint, updater rows hidden, haptics (9.4a; 9.4b by hand pending), portrait only; UI tests 4/4, host tests as before
 2026-12-24  8.9  on the iPhone (Release, fresh install): backup, restore of own and Android backups, Spotify file + link import, cancels; no Uncaught
 2026-12-24  8.8  swipe-back: edge swipe pops the NavHost (page → back, tab → Home, Home stays); PlatformBackHandler still no-op (search panel skipped); BackGestureUITests 2/2
 2026-12-24  8.7  Android round trip: emulator backup (seeded, signed out) restored in the simulator, iOS backup on Android; rows + typed settings match both ways; RoundTripSelfTest 1/2/3 PASS
@@ -126,4 +139,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-23  8.4  iOS backup: IosBackup (VACUUM INTO, user_version 34, coordinated copy, free space), per-reason alerts; self-test, iosTest, picker UI test pass; unzip -t OK
 2026-12-23  8.3  Spotify import on iOS: gate removed, isIoError (DataStore throws okio IOException or CorruptionException); on-phone import "List is empty" fixed; UI tests pass
 2026-12-23  8.2  iOS zip: unzipEntries (openZip, zip order, bad zip = "unreadable"), ZipWriter (deflate, no Zip64); iosTest + host ZipInputStream fixture pass
-2026-12-23  8.1  document pickers (open as copy, folder, save = folder + name); PickerSelfTest PASS; UI tests: Restore cancel, Import playlists from a picked JSON

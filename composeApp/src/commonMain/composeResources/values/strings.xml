@@ -422,6 +422,8 @@
     <string name="cover_lyric_romanized">Romanized lyric line</string>
     <string name="cover_lyric_romanized_info">The lyric line under the artwork shows the romanization instead of the original script, for songs in the languages picked under Lyrics romanization. The lyrics page keeps its own Romanized switch.</string>
     <string name="open_player_on_play_info">On, playing a song, album or playlist brings up the full player. Off, it starts playing and leaves you on the page you were browsing.</string>
+    <string name="haptic_feedback">Haptic feedback</string>
+    <string name="haptic_feedback_info">A light tap when you press play, pause, next or previous, and when you grab and let go of the seek bar. Nothing is felt while System Haptics is off in iOS Settings.</string>
     <string name="appearance_interface">Interface</string>
     <string name="appearance_roundness">Roundness</string>
     <string name="appearance_roundness_hint">Corners of cards, sheets, buttons and artwork.</string>
@@ -1285,6 +1287,7 @@
     <string name="spotify_import_to_check">%1$d to check</string>
     <string name="spotify_import_not_found">%1$d not found</string>
     <string name="spotify_import_keep_browsing_hint">You can leave this screen or the app, it keeps going. The notification shows how far along it is.</string>
+    <string name="spotify_import_keep_browsing_hint_ios">You can leave this screen and keep using Limusic, it keeps going. Keep Limusic open until it finishes: iOS pauses it in the background.</string>
     <string name="spotify_import_pace_hint">Limusic goes slowly on purpose, about one song every two seconds, so YouTube Music sees ordinary use.</string>
     <string name="spotify_import_waiting">Taking a break to stay well within YouTube Music's limits. It carries on at %1$s.</string>
     <string name="spotify_import_stop">Stop</string>

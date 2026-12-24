@@ -1,9 +1,9 @@
 import XCTest
 
 /// 8.8: a left-edge swipe on iOS is Compose's back gesture (`ComposeUIViewController`, on by default), and the NavHost
-/// pops on it like Android's back: a pushed page goes, the Search tab goes back to Home, Home stays. `PlatformBackHandler`
-/// is a no-op on iOS, so in-screen states (here the search panel) are skipped: the swipe pops the whole destination.
-/// These tests pin today's behaviour; when `PlatformBackHandler` is implemented, the panel test should expect the panel to close.
+/// pops on it like Android's back: a pushed page goes, the Search tab goes back to Home, Home stays.
+/// 9.1: `PlatformBackHandler` is Compose's common `BackHandler` on iOS, so an in-screen state closes first (here the
+/// search panel and the Classic player's lyrics view), as Android's back does; the next swipe pops the page.
 final class BackGestureUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -72,8 +72,8 @@ final class BackGestureUITests: XCTestCase {
         app.staticTexts["Shortcuts"].waitForExistence(timeout: 5)
     }
 
-    /// The search panel (suggestions) is an in-screen state behind `PlatformBackHandler` (a no-op on iOS): the swipe doesn't
-    /// close it but pops the Search tab to Home. Android's back closes the panel first.
+    /// The search panel (suggestions) is an in-screen state behind `PlatformBackHandler`: the first swipe closes it (the
+    /// keyboard goes, the Search tab stays), the second pops the Search tab to Home.
     func testEdgeSwipeOnSearchPanel() {
         app.staticTexts["Search"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 3)
@@ -83,10 +83,50 @@ final class BackGestureUITests: XCTestCase {
         field.typeText("pentatonix")
         shot("11-panel-open")
         dump("11-panel-open-tree")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "no keyboard with the search panel open")
 
         edgeSwipe()
         shot("12-panel-after-swipe")
+        dump("12-panel-after-swipe-tree")
         XCTAssertEqual(app.state, .runningForeground)
-        XCTAssertTrue(isHome(), "the swipe on the search panel no longer goes to Home: PlatformBackHandler may work now")
+        XCTAssertFalse(isHome(), "the swipe on the search panel popped the Search tab instead of closing the panel")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the search panel (and its keyboard) didn't close")
+
+        edgeSwipe()
+        shot("13-search-after-second-swipe")
+        XCTAssertTrue(isHome(), "the second swipe didn't go to Home")
+    }
+
+    /// The Classic player's lyrics view is an in-screen state too: the swipe goes back to the player, not further.
+    /// Needs the network (search and play), and the Classic style (the simulator's default).
+    func testEdgeSwipeOnPlayerLyrics() {
+        app.staticTexts["Search"].firstMatch.tap()
+        let field = app.textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Billie Jean Michael Jackson\n")
+        Thread.sleep(forTimeInterval: 6)
+        app.buttons["Songs"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 5)
+        app.staticTexts.matching(NSPredicate(format: "label == %@", "Billie Jean")).firstMatch.tap()
+        Thread.sleep(forTimeInterval: 10)
+        // The mini player: its title opens the full player.
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Billie Jean")).firstMatch.tap()
+        shot("21-player", wait: 4)
+        dump("21-player-tree")
+        XCTAssertTrue(app.staticTexts["Now Playing"].waitForExistence(timeout: 5), "the full player didn't open")
+        // The lyrics button has no label: the third of the bottom row's buttons (402 x 874 pt screen), as in PlayerSceneUITests.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 154.0 / 402.0, dy: 805.0 / 874.0)).tap()
+        shot("22-lyrics", wait: 4)
+        dump("22-lyrics-tree")
+        XCTAssertTrue(app.staticTexts["Lyrics"].exists && !app.staticTexts["Now Playing"].exists, "the lyrics view didn't open")
+
+        edgeSwipe()
+        shot("23-after-swipe")
+        dump("23-after-swipe-tree")
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(app.staticTexts["Now Playing"].waitForExistence(timeout: 5), "the swipe didn't go back from the lyrics to the player")
+        XCTAssertFalse(app.staticTexts["Lyrics"].exists, "the lyrics view is still open")
+        XCTAssertFalse(isHome(), "the swipe left the player instead of closing its lyrics view")
     }
 }

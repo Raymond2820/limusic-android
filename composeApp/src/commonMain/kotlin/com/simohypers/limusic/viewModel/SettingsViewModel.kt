@@ -23,6 +23,7 @@ import com.simohypers.limusic.domain.repository.CacheRepository
 import com.simohypers.limusic.domain.repository.CommonRepository
 import com.simohypers.limusic.domain.repository.LyricsRomanizerRepository
 import com.simohypers.limusic.domain.repository.SongRepository
+import com.simohypers.limusic.expect.PlayerHaptics
 import com.simohypers.limusic.logger.Logger
 import com.simohypers.limusic.updater.Updater
 import com.simohypers.limusic.utils.VersionManager
@@ -149,6 +150,9 @@ class SettingsViewModel(
     val downloadWifiOnly: StateFlow<Boolean> = _downloadWifiOnly
     val downloadLiked: StateFlow<Boolean> =
         dataStoreManager.downloadLiked.map { it == DataStoreManager.TRUE }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val hapticFeedback: StateFlow<Boolean> =
+        dataStoreManager.hapticFeedback.map { it != DataStoreManager.FALSE }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val updateBanner: StateFlow<Boolean> =
         dataStoreManager.updateBanner.map { it != DataStoreManager.FALSE }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -420,6 +424,12 @@ class SettingsViewModel(
 
     fun setAudioFilesFolder(uri: String?) {
         viewModelScope.launch(Dispatchers.IO) { pickAudioFilesNative(uri) }
+    }
+
+    fun setHapticFeedback(enabled: Boolean) {
+        // At once, not after the write: the player reads the field, not DataStore.
+        PlayerHaptics.enabled = enabled
+        viewModelScope.launch { dataStoreManager.setHapticFeedback(enabled) }
     }
 
     fun setUpdateBanner(enabled: Boolean) {

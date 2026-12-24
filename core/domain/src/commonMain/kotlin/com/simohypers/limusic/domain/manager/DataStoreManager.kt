@@ -301,6 +301,11 @@ interface DataStoreManager {
 
     suspend fun setDownloadLiked(enabled: Boolean)
 
+    /** Haptic ticks on the player's controls (iOS only; Android has no such setting). On by default. */
+    val hapticFeedback: Flow<String>
+
+    suspend fun setHapticFeedback(enabled: Boolean)
+
     /** The update banner, and the quiet update check behind it. On by default. */
     val updateBanner: Flow<String>
 

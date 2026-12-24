@@ -63,6 +63,7 @@ import com.simohypers.limusic.common.Config.MAIN_PLAYER
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.logger.Logger
+import com.simohypers.limusic.expect.PlayerHaptics
 import com.simohypers.limusic.expect.ui.rememberHasPicture
 import com.simohypers.limusic.expect.ui.rememberVideoAspectRatio
 import com.simohypers.limusic.extension.GradientAngle
@@ -599,6 +600,8 @@ fun NowPlayingScreenContent(
             mutableFloatStateOf(0f)
         }
     var sliderValue by sliderValueState
+    // Where the seek bar was grabbed, for the haptic tick on letting go.
+    var seekGrabbedAt by remember { mutableFloatStateOf(-1f) }
     LaunchedEffect(isSliding) {
         if (isSliding) return@LaunchedEffect
         snapshotFlow { timelineState.value }.collect { timeline ->
@@ -765,16 +768,27 @@ fun NowPlayingScreenContent(
         )
     val actions =
         NowPlayingContentActions(
-            onUIEvent = { sharedViewModel.onUIEvent(it) },
+            // Every player style's transport buttons come through here (Classic, M3 Expressive, Immersive).
+            onUIEvent = { event ->
+                if (event == UIEvent.PlayPause || event == UIEvent.Next || event == UIEvent.Previous) PlayerHaptics.button()
+                sharedViewModel.onUIEvent(event)
+            },
             onSeekToQueueIndex = { index ->
                 mediaPlayerHandler.playMediaItemInMediaSource(index)
             },
             onArtworkBitmap = { sharedViewModel.setBitmap(it) },
             onSliderChange = { newValue ->
+                // One tick when the bar is grabbed, one when it is let go somewhere else (none while dragging, and
+                // a tap that seeks gets just the one).
+                if (!isSliding) {
+                    PlayerHaptics.seek()
+                    seekGrabbedAt = newValue
+                }
                 isSliding = true
                 sliderValue = newValue
             },
             onSliderChangeFinished = {
+                if (sliderValue != seekGrabbedAt) PlayerHaptics.seek()
                 isSliding = false
                 sharedViewModel.onUIEvent(
                     UIEvent.UpdateProgress(sliderValue),

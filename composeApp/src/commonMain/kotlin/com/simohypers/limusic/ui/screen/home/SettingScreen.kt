@@ -96,6 +96,8 @@ import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.manager.DataStoreManager.Values.TRUE
 import com.simohypers.limusic.domain.repository.ImportProgress
 import com.simohypers.limusic.Platform
+import com.simohypers.limusic.expect.PlayerHaptics
+import com.simohypers.limusic.expect.inAppUpdatesSupported
 import com.simohypers.limusic.expect.ui.filePickerResult
 import com.simohypers.limusic.expect.ui.fileSaverResult
 import com.simohypers.limusic.expect.ui.folderPickerResult
@@ -256,6 +258,8 @@ import limusic.composeapp.generated.resources.downloaded_cache
 import limusic.composeapp.generated.resources.enable_animated_artwork
 import limusic.composeapp.generated.resources.flat_progress_bar
 import limusic.composeapp.generated.resources.flat_progress_bar_info
+import limusic.composeapp.generated.resources.haptic_feedback
+import limusic.composeapp.generated.resources.haptic_feedback_info
 import limusic.composeapp.generated.resources.open_player_on_play
 import limusic.composeapp.generated.resources.open_player_on_play_info
 import limusic.composeapp.generated.resources.equalizer
@@ -477,6 +481,7 @@ fun SettingScreen(
     val audioFilesRemaining by viewModel.audioFilesRemaining.collectAsStateWithLifecycle()
     val audioFilesPicker = folderPickerResult { uri -> uri?.let(viewModel::setAudioFilesFolder) }
     val downloadLiked by viewModel.downloadLiked.collectAsStateWithLifecycle()
+    val hapticFeedback by viewModel.hapticFeedback.collectAsStateWithLifecycle()
     val updateBanner by viewModel.updateBanner.collectAsStateWithLifecycle()
     val betaUpdates by viewModel.betaUpdates.collectAsStateWithLifecycle()
     val updateNotification by viewModel.updateNotification.collectAsStateWithLifecycle()
@@ -959,6 +964,13 @@ fun SettingScreen(
                                 subtitle = stringResource(Res.string.open_player_on_play_info),
                                 switch = (openPlayerOnPlay to { sharedViewModel.setOpenPlayerOnPlay(it) }),
                             )
+                            if (PlayerHaptics.supported) {
+                                SettingItem(
+                                    title = stringResource(Res.string.haptic_feedback),
+                                    subtitle = stringResource(Res.string.haptic_feedback_info),
+                                    switch = (hapticFeedback to { viewModel.setHapticFeedback(it) }),
+                                )
+                            }
                             // Shown in the Immersive and Material 3 Expressive styles, and on artist pages.
                             SettingItem(
                                 title = stringResource(Res.string.enable_animated_artwork),
@@ -2064,56 +2076,59 @@ fun SettingScreen(
                             )
                         }
                         SettingGroup(title = stringResource(Res.string.updates)) {
-                            SettingItem(
-                                title = stringResource(Res.string.check_for_updates),
-                                subtitle = updateCheck,
-                                smallSubtitle = true,
-                                onClick = {
-                                    if (checkingUpdates) return@SettingItem
-                                    checkingUpdates = true
-                                    coroutineScope.launch {
-                                        updateCheck = getString(Res.string.checking_for_updates)
-                                        updateCheck =
-                                            runCatching { Updater.checkNow() }.fold(
-                                                onSuccess = { found ->
-                                                    if (found == null) {
-                                                        getString(Res.string.up_to_date)
-                                                    } else {
-                                                        getString(Res.string.update_available, found.version)
-                                                    }
-                                                },
-                                                onFailure = { getString(Res.string.update_check_failed, it.message ?: it.toString()) },
-                                            )
-                                        checkingUpdates = false
-                                    }
-                                },
-                            )
-                            SettingItem(
-                                title = stringResource(Res.string.update_banner),
-                                subtitle = stringResource(Res.string.update_banner_description),
-                                smallSubtitle = true,
-                                switch = (updateBanner to { viewModel.setUpdateBanner(it) }),
-                            )
-                            SettingItem(
-                                title = stringResource(Res.string.update_notification),
-                                subtitle = stringResource(Res.string.update_notification_description),
-                                smallSubtitle = true,
-                                switch = (
-                                    (updateNotification && notificationPermission.granted) to { on ->
-                                        if (on && !notificationPermission.granted) {
-                                            notificationPermission.request()
-                                        } else {
-                                            viewModel.setUpdateNotification(on)
+                            // The in-app updater is Android only (APKs from GitHub): no rows for it on iOS.
+                            if (inAppUpdatesSupported) {
+                                SettingItem(
+                                    title = stringResource(Res.string.check_for_updates),
+                                    subtitle = updateCheck,
+                                    smallSubtitle = true,
+                                    onClick = {
+                                        if (checkingUpdates) return@SettingItem
+                                        checkingUpdates = true
+                                        coroutineScope.launch {
+                                            updateCheck = getString(Res.string.checking_for_updates)
+                                            updateCheck =
+                                                runCatching { Updater.checkNow() }.fold(
+                                                    onSuccess = { found ->
+                                                        if (found == null) {
+                                                            getString(Res.string.up_to_date)
+                                                        } else {
+                                                            getString(Res.string.update_available, found.version)
+                                                        }
+                                                    },
+                                                    onFailure = { getString(Res.string.update_check_failed, it.message ?: it.toString()) },
+                                                )
+                                            checkingUpdates = false
                                         }
-                                    }
-                                ),
-                            )
-                            SettingItem(
-                                title = stringResource(Res.string.beta_versions),
-                                subtitle = stringResource(Res.string.beta_versions_description),
-                                smallSubtitle = true,
-                                switch = (betaUpdates to { viewModel.setBetaUpdates(it) }),
-                            )
+                                    },
+                                )
+                                SettingItem(
+                                    title = stringResource(Res.string.update_banner),
+                                    subtitle = stringResource(Res.string.update_banner_description),
+                                    smallSubtitle = true,
+                                    switch = (updateBanner to { viewModel.setUpdateBanner(it) }),
+                                )
+                                SettingItem(
+                                    title = stringResource(Res.string.update_notification),
+                                    subtitle = stringResource(Res.string.update_notification_description),
+                                    smallSubtitle = true,
+                                    switch = (
+                                        (updateNotification && notificationPermission.granted) to { on ->
+                                            if (on && !notificationPermission.granted) {
+                                                notificationPermission.request()
+                                            } else {
+                                                viewModel.setUpdateNotification(on)
+                                            }
+                                        }
+                                    ),
+                                )
+                                SettingItem(
+                                    title = stringResource(Res.string.beta_versions),
+                                    subtitle = stringResource(Res.string.beta_versions_description),
+                                    smallSubtitle = true,
+                                    switch = (betaUpdates to { viewModel.setBetaUpdates(it) }),
+                                )
+                            }
                             SettingItem(
                                 title = stringResource(Res.string.whats_new),
                                 navigates = true,

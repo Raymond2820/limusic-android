@@ -39,6 +39,8 @@ targets:
         # With UIFileSharingEnabled (in Info.plist: no INFOPLIST_KEY_ setting exists for it), shows Documents
         # (pre-restore backups, phase 8) in Files > On My iPhone > Limusic. Nothing else lives there.
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
+        # Portrait only on iPhone: no landscape, no upside-down (landscape is intentionally unsupported; docs/ios-notes.md).
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
         OTHER_LDFLAGS: "$(inherited) -framework ComposeApp -lsqlite3"

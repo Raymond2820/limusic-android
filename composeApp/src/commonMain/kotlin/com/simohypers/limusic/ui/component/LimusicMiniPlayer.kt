@@ -59,6 +59,7 @@ import com.simohypers.limusic.domain.data.model.listentogether.LinkedDevice
 import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.mediaservice.handler.RepeatState
 import com.simohypers.limusic.domain.utils.toSongEntity
+import com.simohypers.limusic.expect.PlayerHaptics
 import com.simohypers.limusic.logger.Logger
 import com.simohypers.limusic.ui.icon.Favorite
 import com.simohypers.limusic.ui.icon.FavoriteBorder
@@ -344,7 +345,10 @@ fun LimusicMiniPlayer(
                     .size(38.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary)
-                    .clickable { sharedViewModel.onUIEvent(UIEvent.PlayPause) },
+                    .clickable {
+                        PlayerHaptics.button()
+                        sharedViewModel.onUIEvent(UIEvent.PlayPause)
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -354,7 +358,10 @@ fun LimusicMiniPlayer(
                     modifier = Modifier.size(22.dp),
                 )
             }
-            IconButton(onClick = { sharedViewModel.onUIEvent(UIEvent.Next) }, enabled = control.isNextAvailable) {
+            IconButton(onClick = {
+                PlayerHaptics.button()
+                sharedViewModel.onUIEvent(UIEvent.Next)
+            }, enabled = control.isNextAvailable) {
                 Icon(
                     LimusicIcons.SkipNext,
                     contentDescription = null,

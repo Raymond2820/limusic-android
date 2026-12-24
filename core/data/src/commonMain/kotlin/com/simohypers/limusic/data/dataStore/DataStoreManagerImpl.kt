@@ -1039,6 +1039,19 @@ internal class DataStoreManagerImpl(
         }
     }
 
+    override val hapticFeedback: Flow<String> =
+        settingsDataStore.data.map { preferences ->
+            preferences[HAPTIC_FEEDBACK] ?: TRUE
+        }
+
+    override suspend fun setHapticFeedback(enabled: Boolean) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[HAPTIC_FEEDBACK] = if (enabled) TRUE else FALSE
+            }
+        }
+    }
+
     override val updateBanner: Flow<String> =
         settingsDataStore.data.map { preferences ->
             preferences[UPDATE_BANNER] ?: TRUE
@@ -1313,6 +1326,7 @@ internal class DataStoreManagerImpl(
         val DOWNLOAD_WIFI_ONLY = stringPreferencesKey("download_wifi_only")
         val DOWNLOAD_LIKED = stringPreferencesKey("download_liked")
         val UPDATE_BANNER = stringPreferencesKey("update_banner")
+        val HAPTIC_FEEDBACK = stringPreferencesKey("haptic_feedback")
         val BETA_UPDATES = stringPreferencesKey("beta_updates")
         val UPDATE_NOTIFICATION = stringPreferencesKey("update_notification")
         val NOTIFIED_UPDATE = stringPreferencesKey("notified_update")
