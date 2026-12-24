@@ -6,6 +6,7 @@ import com.simohypers.limusic.data.di.loader.loadAllModules
 import com.simohypers.limusic.data.mediaservice.NowPlayingCenter
 import com.simohypers.limusic.di.viewModelModule
 import com.simohypers.limusic.data.backup.IosBackup
+import com.simohypers.limusic.data.backup.IosRestore
 import com.simohypers.limusic.expect.ui.PickedFiles
 import com.simohypers.limusic.lastfm.configLastfm
 import com.simohypers.limusic.logger.Logger
@@ -51,6 +52,8 @@ fun startLimusic() {
     PickedFiles.cleanStale()
     // A backup cut short by the app being killed leaves its work folder in Caches/backup.
     IosBackup.cleanStale()
+    // A restore staged by a run killed before pending.json was written.
+    IosRestore.cleanStale()
     maybePlacePickerFixture()
     // Android's foreground DownloadService: downloads go on out of sight, then the finish notification.
     DownloadsInBackground.start()

@@ -5,17 +5,17 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import and 8.4 backup done.
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup and 8.5a restore check-and-stage done (nothing applies a staged restore until 8.5b).
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
-- Android build: passes (assembleDebug, 2026-12-23, during 8.4)
+- Android build: passes (assembleDebug, 2026-12-23, during 8.5a)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
 - In progress: none.
 
 ## Next up
 
-8.5a Restore, check and stage (phase 8, branch `import-backup`).
+8.5b Restore, apply at launch (phase 8, branch `import-backup`).
 
 ## Tasks
 
@@ -45,8 +45,7 @@ Design: `docs/import-backup.md`. Decided 2026-12-23 (user): iOS backups don't in
 - [x] 8.2 Zip on iOS (§3): `unzipEntries` via okio `openZip`; `ZipWriter`. **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
 - [x] 8.3 Spotify import on iOS (§6): gate removed, `isIoError`, DataStore's IOException found; on-phone import bug fixed (Android too). **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
 - [x] 8.4 Backup on iOS (§4): `IosBackup` (`VACUUM INTO`, DataStore file, `ZipWriter`, coordinated write, free space); "Back up downloads" hidden on iOS; failure alerts. **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
-- [ ] 8.5a Restore, check and stage (§5 phase A): zip, size, integrity, version and identity-hash checks (hash table from the schema files, with a test); dry-run migration in staging; DataStore check and the Android-only values; confirmation alert; pre-restore backup in `Documents/Backups` (newest 3); `pending.json`; Close Limusic alert.
-  Done when: iosTest invalid-file cases (truncated, no database, damaged page, `user_version` 99, foreign hash) each fail with their message and the live files' SHA-256 is unchanged.
+- [x] 8.5a Restore, check and stage (§5 phase A): `IosRestore.stage` (zip, size, integrity, version, identity hash, dry-run migration, settings), confirmation, pre-restore copy, `pending.json`, Close Limusic. **Done 2026-12-23**; notes in `docs/ios-history.md` (Phase 8).
 - [ ] 8.5b Restore, apply at launch (§5 phase B): the swap in `startLimusic` before Koin, confirmation after the first database and DataStore read, rollback, crash safety, "Restore finished" / "Restore undone" messages, `restore:` log lines.
   Done when: `LIMUSIC_SELFTEST_RESTORE=1` then `=2` passes the round trip (data matches the backup, pre-restore backup holds the changed data) and a `LIMUSIC_RESTORE_CRASH_AFTER_SWAP=1` run rolls back at the next launch.
 - [ ] 8.6 Older versions and bad files end to end: a schema-30 fixture through the real restore (migrates, applies); a corrupt and a newer-version backup through the UI path; check the sign-in web view after restoring another account's backup.
@@ -119,6 +118,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-23  8.5a  restore check and stage: IosRestore (zip, size, integrity, version, hash table, dry run, settings), alerts, pre-restore copy, pending.json; iosTest 15 cases pass
 2026-12-23  8.4  iOS backup: IosBackup (VACUUM INTO, user_version 34, coordinated copy, free space), per-reason alerts; self-test, iosTest, picker UI test pass; unzip -t OK
 2026-12-23  8.3  Spotify import on iOS: gate removed, isIoError (DataStore throws okio IOException or CorruptionException); on-phone import "List is empty" fixed; UI tests pass
 2026-12-23  8.2  iOS zip: unzipEntries (openZip, zip order, bad zip = "unreadable"), ZipWriter (deflate, no Zip64); iosTest + host ZipInputStream fixture pass
@@ -128,4 +128,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-23  7.15b  checklist by hand on Advanced: all lines done confirmed fine; call, wired, live skipped; no revert, no Uncaught; one session counted as the day of use
 2026-12-23  7.15b  not started, needs the user at the iPhone; app.log: still Standard, last Advanced run was 7.14d's, no crash or revert
 2026-12-23  7.15a  Release on the iPhone (device-signed, data kept), .ipa builds; checklist in audio-engine.md; stored engine is Standard
-2026-12-23  7.14d  P4 battery met (wireless Power Profiler, 15 min locked): downloads Standard 2.96 / Advanced 2.68 %/hr, Wi-Fi 2.88 / 2.99

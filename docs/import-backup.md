@@ -171,7 +171,7 @@ DataStore can't be closed and reopened in the same process (only one DataStore m
    - Download folder (content:// tree URI): ignored on iOS (`pickAudioFilesNative` is a no-op). Kept, so a later restore on Android still has it.
    - System equalizer type: the iOS EQ row already ignores the Android system type. Check it in 8.5a.
    - Custom font and image paths: the files aren't in the backup. The app falls back to the default font and cover; check that in 8.5a.
-   - Values are dropped only where 8.5a finds one that misbehaves.
+   - Values are dropped only where 8.5a finds one that misbehaves. **8.5a found one:** `equalizer_type` = SYSTEM. The type row is Android-only, but the shared handler sends a flat curve while the type is SYSTEM, so on iOS the EQ row would show and do nothing. It is removed from the staged copy (default: built-in). The font id falls back to the default (`fileFontFamily` is null on iOS). Custom cover paths in database rows were not checked in the app.
 6. **Confirmation**, a UIAlertController with strings from `strings.xml`. It shows:
    - the backup's date (entry time), database version, and number of playlists and songs (from the staged database)
    - "includes a YouTube sign-in", if a cookie or `googleaccount` rows are present
@@ -251,7 +251,7 @@ Open questions, each checked in the task named:
 - `VACUUM INTO` and `user_version` (8.4). **Answered in 8.4:** the bundled SQLite keeps it (34 in the snapshot).
 - Which IOException DataStore throws on iOS (8.3).
 - Whether XCUITest can reach the document picker's file list (8.1). **Answered in 8.1:** yes, through the picker's Search (a tap on a folder cell does nothing under XCUITest); `PickerUITests` places a fixture in Documents with `LIMUSIC_PICKER_FIXTURE`.
-- The Room open callback in `withMigrationsAndCallbacks` on a staging path (8.5a): no side effects outside the file.
+- The Room open callback in `withMigrationsAndCallbacks` on a staging path (8.5a). **Answered in 8.5a:** the callback only adds its trigger inside the file; Room itself leaves `-wal`, `-shm` and an empty `<name>.lck` next to it, which the dry run removes after switching the staged copy to `journal_mode = DELETE`.
 - `NSFileCoordinator` writes into an iCloud Drive folder that hasn't downloaded yet (8.9 on the phone).
 
 Follow-ups (not in phase 8):
