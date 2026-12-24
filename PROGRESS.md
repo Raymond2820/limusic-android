@@ -5,17 +5,17 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage, 8.5b restore apply-at-launch, 8.6 old/bad backups end to end and 8.7 Android round trip (emulator ↔ simulator) 8.8 swipe-back check and 8.9 on the iPhone (Release, by hand) done: phase 8 done and in `ios-port`. 9 (polish, branch `ios-polish`): 9.1–9.5 done; 9.4b checked by the user on the iPhone; 9.4c (feel the new drag ticks) waits for the user.
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage, 8.5b restore apply-at-launch, 8.6 old/bad backups end to end and 8.7 Android round trip (emulator ↔ simulator) 8.8 swipe-back check and 8.9 on the iPhone (Release, by hand) done: phase 8 done and in `ios-port`. 9 (polish, branch `ios-polish`): 9.1–9.5 done (9.4b/9.4c confirmed by the user on the iPhone): phase 9 done, in `ios-port` and pushed; Release .ipa `Limusic-v9.ipa`, tag `stable-7` (53970d90).
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
 - Android build: passes (assembleDebug, 2026-12-24, during 9.x)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
-- In progress: 9.4c drag ticks by hand on the iPhone (Debug build installed 2026-12-24; needs the user at the phone).
+- In progress: none.
 
 ## Next up
 
-9.4c (the user feels the drag ticks on the iPhone). After it: merge `ios-polish` into `ios-port`; then the user picks (e.g. the Advanced checks not yet done on the iPhone, under Current state).
+No unchecked task left: phase 9 is done. The user picks what comes next (e.g. the Advanced checks not yet done on the iPhone, under Current state).
 
 ## Tasks
 
@@ -65,8 +65,9 @@ Asked 2026-12-24 (user): small iOS-only fixes; Android unchanged. Checks as phas
     Done when: the user confirms each line (or asks for changes).
     **Done 2026-12-24:** the user confirmed the buttons, seek grab/release and both offs (lines 1–3), and chose a tick while dragging every 10 s of the song (9.4c).
   - [x] 9.4c Drag ticks: while the seek bar is dragged, one selection tick each time a new 10 s stretch of the song is reached (`SEEK_TICK_MS` in NowPlayingScreen; none when the length is unknown); grab and release ticks unchanged. Checks pass; Debug build installed. **Done in code 2026-12-24.**
-  - [ ] 9.4c by hand: drag slowly and quickly across a normal song and a long one (an hour-long mix), all three styles. Say if it feels right, too dense on long tracks, or should be another step.
+  - [x] 9.4c by hand: drag slowly and quickly across a normal song and a long one (an hour-long mix), all three styles. Say if it feels right, too dense on long tracks, or should be another step.
     Done when: the user confirms or picks another step.
+    **Done 2026-12-24:** the user says the drag ticks feel right; 10 s kept.
 - [x] 9.5 Portrait only: `INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait` in project.yml (honoured; the built Info.plist lists only Portrait); nothing on iOS rotates by itself; note in `docs/ios-notes.md`. **Done 2026-12-24.**
 
 ### Out of scope for now
@@ -133,6 +134,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-24  9.4c  by hand: drag ticks feel right (user); phase 9 done, ios-port pushed, stable-7
 2026-12-24  9.4c  seek bar ticks every 10 s of the song while dragging (user's choice after 9.4b); by-hand feel pending
 2026-12-24  9.1–9.5  polish: back handler, Spotify hint, updater rows hidden, haptics (9.4a; 9.4b by hand pending), portrait only; UI tests 4/4, host tests as before
 2026-12-24  8.9  on the iPhone (Release, fresh install): backup, restore of own and Android backups, Spotify file + link import, cancels; no Uncaught
@@ -142,4 +144,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-24  8.5b  restore applied at launch: RestoreAtLaunch (swap before Koin, applied.json, rollback, confirm); self-tests 1/2 and crash/3 PASS; iosTest 102/102
 2026-12-23  8.5a  restore check and stage: IosRestore (zip, size, integrity, version, hash table, dry run, settings), alerts, pre-restore copy, pending.json; iosTest 15 cases pass
 2026-12-23  8.4  iOS backup: IosBackup (VACUUM INTO, user_version 34, coordinated copy, free space), per-reason alerts; self-test, iosTest, picker UI test pass; unzip -t OK
-2026-12-23  8.3  Spotify import on iOS: gate removed, isIoError (DataStore throws okio IOException or CorruptionException); on-phone import "List is empty" fixed; UI tests pass
