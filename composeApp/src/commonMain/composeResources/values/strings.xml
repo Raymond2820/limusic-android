@@ -1184,6 +1184,34 @@
         <item quantity="other">%1$d items</item>
     </plurals>
     <string name="go_to_artist">Go to artist</string>
+    <string name="block_artist">Block artist</string>
+    <string name="blocked_artist">Blocked %1$s</string>
+    <string name="unblocked_artist">Unblocked %1$s</string>
+    <string name="blocked_artists">Blocked artists</string>
+    <string name="blocked_artists_hint">Blocked artists are left out of radio, autoplay and recommendations. Playlists and albums you open still play everything in them.</string>
+    <string name="blocked_artists_empty">Nobody blocked yet. Use Block artist in a song’s menu or on an artist’s page.</string>
+    <string name="unblock">Unblock</string>
+    <!-- Hide AI-generated music, desktop Limusic's wording -->
+    <string name="ai_mark">Mark as AI</string>
+    <string name="ai_marked_toast">Marked %1$s as AI</string>
+    <string name="ai_shows_again">%1$s shows again</string>
+    <plurals name="ai_hidden">
+        <item quantity="one">%1$d song from an AI artist hidden</item>
+        <item quantity="other">%1$d songs from AI artists hidden</item>
+    </plurals>
+    <string name="ai_show">Show</string>
+    <string name="ai_banner">Community lists name this artist as AI-generated music. Their songs stay out of Home, radio and mixes.</string>
+    <string name="ai_banner_own">You marked this artist as AI. Their songs stay out of Home, radio and mixes.</string>
+    <string name="ai_not_ai">Not AI</string>
+    <string name="ai_report">Report a mistake</string>
+    <string name="ai_report_to_aislist">Report to AiSList</string>
+    <string name="hide_ai">Hide AI-generated music</string>
+    <string name="hide_ai_hint">Keeps AI artists out of recommendations and search. Your library only marks them.</string>
+    <string name="ai_status">%1$s artists listed, updated %2$s</string>
+    <string name="ai_status_empty">Lists not downloaded yet</string>
+    <string name="ai_licence_aislist">Channel list by AiSList, CC BY-NC 4.0</string>
+    <string name="ai_licence_soundproof">Artist list by SoundProof, ODbL 1.0, including Soul Over AI under CC BY 4.0</string>
+    <string name="ai_marked_label">Marked as AI</string>
     <!-- YouTube account menu and sign-in, desktop Limusic's wording -->
     <string name="sign_in">Sign in</string>
     <string name="sign_in_hint">Sign in with your Google account to reach your YouTube Music library and playlists.</string>

@@ -93,7 +93,7 @@
     </plurals>
     <string name="n_refused_by_youtube">%1$d refusé par YouTube</string>
     <plurals name="songs_refused">
-        <item quantity="one">YouTube ne lira pas ce titre</item>
+        <item quantity="one">YouTube ne lira pas ce %1$d titre</item>
         <item quantity="many">YouTube ne lira pas ces %1$d titres</item>
         <item quantity="other">YouTube ne lira pas ces %1$d titres</item>
     </plurals>
@@ -155,7 +155,7 @@
     <string name="collab_disabled">Collaboration désactivée</string>
     <string name="collab_refused">YouTube Music n'a pas fourni de lien d'invitation pour cette playlist.</string>
     <string name="collab_left_unlisted">La collaboration ne s'est pas activée et la playlist est désormais non répertoriée au lieu d'être privée.</string>
-    <string name="collab_remove_own_only">Seules les chansons que vous avez ajoutées peuvent être supprimées.</string>
+    <string name="collab_remove_own_only">Seules les chansons que vous avez ajoutées peuvent être supprimées</string>
     <string name="added_by">Ajouté par %1$s</string>
     <string name="add_to_a_playlist">Ajouter à une playlist</string>
     <string name="share">Partager</string>
@@ -353,7 +353,7 @@
     <string name="appearance_accent_wallpaper">Depuis votre fond d'écran</string>
     <string name="appearance_accent_artwork_note">Pendant la lecture d'un morceau, l'accentuation provient de sa pochette. Désactivez Adapter les couleurs à la pochette pour voir celle-ci.</string>
     <string name="appearance_tint">Teinte d'arrière-plan</string>
-    <string name="appearance_tint_hint">Nuançage des gris: surfaces, bordures et texte secondaire.</string>
+    <string name="appearance_tint_hint">Nuançage des gris : surfaces, bordures et texte secondaire.</string>
     <string name="appearance_tint_palette">S'applique uniquement au thème par défaut ; %1$s utilise ses propres couleurs.</string>
     <string name="appearance_reset">Réinitialiser selon le thème</string>
     <string name="appearance_reset_hint">Supprime votre accentuation, votre teinte, l'arrondi et vos polices. Conserve le thème et vos polices importées.</string>
@@ -630,7 +630,7 @@
     <string name="crossfading">Fondu enchaîné en cours</string>
     <string name="search_for">Rechercher</string>
     <string name="bpm">BPM</string>
-    <string name="key">Key</string>
+    <string name="key">Clé</string>
     <string name="home_offline_title">Impossible de se connecter</string>
     <string name="home_offline_subtitle">Vérifiez votre connexion internet et réessayez, ou écoutez votre musique téléchargée.</string>
     <string name="listen_to_downloaded">Écouter la musique téléchargée</string>

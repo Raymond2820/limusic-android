@@ -17,6 +17,8 @@ import com.simohypers.limusic.domain.data.model.mood.moodmoments.MoodsMomentObje
 import com.simohypers.limusic.domain.manager.DataStoreManager
 import com.simohypers.limusic.domain.repository.HomeRepository
 import com.simohypers.limusic.domain.utils.Resource
+import com.simohypers.limusic.domain.utils.pickFilter
+import com.simohypers.limusic.domain.utils.withoutBlockedCards
 import com.simohypers.limusic.kotlinytmusicscraper.YouTube
 import com.simohypers.limusic.logger.Logger
 import kotlinx.coroutines.Dispatchers
@@ -137,7 +139,7 @@ internal class HomeRepositoryImpl(
 //                                }
 //                        }
                         Logger.d("Repository", "List size: ${list.size}")
-                        emit(Resource.Success(continueParam to list.toList()))
+                        emit(Resource.Success(continueParam to list.withoutBlockedCards(dataStoreManager.pickFilter())))
                     }.onFailure { error ->
                         emit(Resource.Error<Pair<String?, List<HomeItem>>>(error.message.toString()))
                     }
@@ -169,7 +171,7 @@ internal class HomeRepositoryImpl(
                         viewString,
                         songString,
                     )
-                emit(Resource.Success(newContinueParam to list))
+                emit(Resource.Success(newContinueParam to list.withoutBlockedCards(dataStoreManager.pickFilter())))
             }.onFailure {
                 emit(Resource.Error<Pair<String?, List<HomeItem>>>(it.message.toString()))
             }
@@ -183,7 +185,8 @@ internal class HomeRepositoryImpl(
             youTube
                 .newRelease()
                 .onSuccess { result ->
-                    emit(Resource.Success<List<HomeItem>>(parseNewRelease(result, newReleaseString, musicVideoString)))
+                    val blocks = dataStoreManager.pickFilter()
+                    emit(Resource.Success<List<HomeItem>>(parseNewRelease(result, newReleaseString, musicVideoString).withoutBlockedCards(blocks)))
                 }.onFailure { error ->
                     emit(Resource.Error<List<HomeItem>>(error.message.toString()))
                 }
@@ -326,7 +329,8 @@ internal class HomeRepositoryImpl(
                         browseId = "FEmusic_moods_and_genres_category",
                         params = params,
                     ).onSuccess { result ->
-                        val data = parseGenreObject(result)
+                        val blocks = dataStoreManager.pickFilter()
+                        val data = parseGenreObject(result)?.let { g -> g.copy(itemsSong = g.itemsSong?.filterNot { blocks.blocks(it.artist) }) }
                         if (data != null) {
                             emit(Resource.Success<GenreObject>(data))
                         } else {

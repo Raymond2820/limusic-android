@@ -29,10 +29,13 @@ fun TitleWithSuggestedMark(
     modifier: Modifier = Modifier,
     size: Dp = 14.dp,
     tint: Color = MaterialTheme.colorScheme.primary,
+    // The AI filter names the artist: its chip right after the title, before the sparkle.
+    ai: Boolean = false,
     title: @Composable RowScope.(Modifier) -> Unit,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         title(Modifier.weight(1f, fill = false))
+        if (ai) AiBadge(Modifier.padding(start = 6.dp))
         if (suggested) {
             Icon(
                 imageVector = LimusicIcons.Suggested,

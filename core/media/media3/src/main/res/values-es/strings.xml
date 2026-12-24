@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="liked">Me gusta</string>
+    <string name="like">Me gusta</string>
+    <string name="radio">Radio</string>
+    <string name="repeat_one">Repetir una</string>
+    <string name="repeat_all">Repetir todo</string>
+    <string name="repeat_off">Repetir desactivado</string>
+    <string name="shuffle">Aleatorio</string>
+    <string name="dynamic_shuffle">Aleatorio dinámico</string>
+    <string name="home">Inicio</string>
+    <string name="search">Buscar</string>
+    <string name="library">Biblioteca</string>
+    <string name="songs">Canciones</string>
+    <string name="playlists">Playlists</string>
+    <string name="download">Descargar</string>
+    <string name="downloaded">Descargado</string>
+    <string name="view_count">%1$s vistas</string>
+    <string name="song">Canción</string>
+    <string name="link_playing_on">Reproduciendo en %1$s</string>
+    <string name="available_online">Disponible en línea</string>
+    <string name="favorites">Favoritos</string>
+    <string name="track">pista(s)</string>
+    <plurals name="n_song">
+        <item quantity="zero">%d اغنية</item>
+        <item quantity="one">%d canción</item>
+        <item quantity="two">%d اغنيتان</item>
+        <item quantity="few">%d اغاني</item>
+        <item quantity="many">%d de canciones</item>
+        <item quantity="other">%d canciones</item>
+    </plurals>
+    <plurals name="downloads_finished">
+        <item quantity="zero">تم تحميل %d اغنية</item>
+        <item quantity="one">%d canción descargada</item>
+        <item quantity="two">تم تحميل %d اغنية</item>
+        <item quantity="few">تم تحميل %d اغنية</item>
+        <item quantity="many">%d de canciones descargadas</item>
+        <item quantity="other">%d canciones descargadas</item>
+    </plurals>
+    <plurals name="downloads_failed">
+        <item quantity="zero">لم تتمكن %d اغنية من التحميل</item>
+        <item quantity="one">%d no se pudo descargar</item>
+        <item quantity="two">لم تتمكن %d اغنية من التحميل</item>
+        <item quantity="few">لم تتمكن %d اغاني من التحميل</item>
+        <item quantity="many">%d no se pudieron descargar</item>
+        <item quantity="other">%d no se pudieron descargar</item>
+    </plurals>
+    <string name="downloads_paused_title">Descargas pausadas</string>
+    <string name="download_failed_song">No se pudo descargar %1$s</string>
+    <plurals name="downloads_failed_more">
+        <item quantity="one">y %d más</item>
+        <item quantity="many">y %d más</item>
+        <item quantity="other">y %d más</item>
+    </plurals>
+    <string name="download_error_youtube">YouTube dijo: %1$s</string>
+    <string name="download_error_network">Se perdió la conexión</string>
+    <string name="download_error_no_stream">YouTube no devolvió ningún stream para eso</string>
+    <string name="download_error_http">El servidor respondió %1$d</string>
+    <string name="download_error_storage">Se acabó el almacenamiento de este dispositivo</string>
+    <string name="download_error_unknown">Error desconocido</string>
+    <string name="downloads_progress">Descargando %1$d de %2$d</string>
+    <string name="downloads_waiting_wifi">Esperando al Wi-Fi</string>
+    <string name="downloads_waiting_network">Esperando por una conexión</string>
+    <string name="widget_name">Reproduciendo ahora</string>
+    <string name="widget_description">Reproducir, pausar y omitir desde la pantalla de inicio</string>
+    <string name="widget_nothing_playing">Nada reproduciéndose</string>
+    <string name="widget_pick_something">Toca para encontrar algo para escuchar</string>
+    <string name="widget_play">Reproducir</string>
+    <string name="widget_pause">Pausar</string>
+    <string name="widget_next">Siguiente</string>
+    <string name="widget_previous">Anterior</string>
+</resources>

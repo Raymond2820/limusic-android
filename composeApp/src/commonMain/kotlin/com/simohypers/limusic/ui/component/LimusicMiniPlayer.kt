@@ -1,5 +1,6 @@
 package com.simohypers.limusic.ui.component
 
+import com.simohypers.limusic.domain.utils.Ai
 import limusic.composeapp.generated.resources.Res
 import limusic.composeapp.generated.resources.waiting_for_network
 import org.jetbrains.compose.resources.stringResource
@@ -430,7 +431,8 @@ private fun MiniPlayerTrack(
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            TitleWithSuggestedMark(suggested, size = 12.dp) { weight ->
+            val ai = aiFilter()
+            TitleWithSuggestedMark(suggested, size = 12.dp, ai = song != null && ai.song(song) != Ai.Clean) { weight ->
                 Text(
                     text = song?.title.orEmpty(),
                     style = typo().titleSmall,

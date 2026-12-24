@@ -9,7 +9,7 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
-- Android build: passes (assembleDebug, 2026-12-24, during 9.x)
+- Android build: passes (assembleDebug, 2026-12-24, after the upstream 1.2.0 sync)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
 - In progress: none.
 
@@ -134,6 +134,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-24  sync  upstream 1.2.0 merged (block artists, hide AI music, l10n); DB still 34; iOS compile, host + iOS tests, Player/Queue/Engine session/Engine gapless/Backup self-tests PASS
 2026-12-24  9.4c  by hand: drag ticks feel right (user); phase 9 done, ios-port pushed, stable-7
 2026-12-24  9.4c  seek bar ticks every 10 s of the song while dragging (user's choice after 9.4b); by-hand feel pending
 2026-12-24  9.1–9.5  polish: back handler, Spotify hint, updater rows hidden, haptics (9.4a; 9.4b by hand pending), portrait only; UI tests 4/4, host tests as before
@@ -143,4 +144,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-24  8.6  old/bad backups: v30 fixture migrated + applied, damaged/newer refused (live files unchanged, UI test), web view keeps its own account; self-test 1/2/3 PASS
 2026-12-24  8.5b  restore applied at launch: RestoreAtLaunch (swap before Koin, applied.json, rollback, confirm); self-tests 1/2 and crash/3 PASS; iosTest 102/102
 2026-12-23  8.5a  restore check and stage: IosRestore (zip, size, integrity, version, hash table, dry run, settings), alerts, pre-restore copy, pending.json; iosTest 15 cases pass
-2026-12-23  8.4  iOS backup: IosBackup (VACUUM INTO, user_version 34, coordinated copy, free space), per-reason alerts; self-test, iosTest, picker UI test pass; unzip -t OK

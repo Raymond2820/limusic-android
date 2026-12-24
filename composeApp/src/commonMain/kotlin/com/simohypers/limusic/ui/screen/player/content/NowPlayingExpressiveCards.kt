@@ -1,7 +1,7 @@
 package com.simohypers.limusic.ui.screen.player.content
 
 import com.simohypers.limusic.expect.formatGrouped
-
+import com.simohypers.limusic.ui.component.AiBadge
 import com.simohypers.limusic.ui.component.creditName
 import com.simohypers.limusic.ui.theme.rounded
 import androidx.compose.animation.AnimatedVisibility
@@ -951,6 +951,7 @@ internal fun ExpressiveCollapsedToolbar(
                                         )
                                     }
                                 }
+                                if (state.isAi) item { AiBadge(Modifier.padding(end = 4.dp), color = Color.White) }
                                 item(
                                     key = state.screenData.artistName,
                                 ) {

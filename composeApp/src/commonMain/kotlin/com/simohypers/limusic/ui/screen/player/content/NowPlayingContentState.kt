@@ -142,6 +142,8 @@ class NowPlayingContentState(
     val isShort: Boolean = false,
     /** Dynamic shuffle lined the playing track up: a sparkle by its title. */
     val suggested: Boolean = false,
+    /** The AI filter names the playing track's artist: the AI chip beside its title or explicit mark. */
+    val isAi: Boolean = false,
 ) {
     val timelineState: TimeLine get() = timeline.value
 

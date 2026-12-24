@@ -2,6 +2,8 @@
 
 package com.simohypers.limusic.viewModel
 
+import com.simohypers.limusic.domain.utils.Ai
+import com.simohypers.limusic.domain.utils.AiFilter
 import com.simohypers.limusic.data.spotify.SpotifyImport
 import com.simohypers.limusic.utils.downloadingToast
 import org.koin.core.component.get
@@ -236,13 +238,37 @@ class PlaylistViewModel(
         _sortState.update { it.copy(resorting = false) }
     }
 
+    private val _showAi = MutableStateFlow(false)
+
+    /**
+     * Whether songs from AI artists fold away here: someone else's or YouTube's playlist as YouTube
+     * sends it (the offline copy doesn't say whose it is), not Liked Music, while the filter is on
+     * and Show wasn't tapped on this visit.
+     */
+    val foldsAi: StateFlow<Boolean> =
+        combine(uiState, _showAi, AiFilter.list) { ui, shown, ai ->
+            val data = ui.data
+            data != null && !shown && listFromYouTube && !data.owned && data.id.removePrefix("VL") != "LM" && ai?.isEmpty() == false
+        }.stateIn(viewModelScope, Eagerly, false)
+
+    fun showAi() {
+        _showAi.value = true
+    }
+
     /** Hands [play] the rows in the order on screen, with the token for the pages behind them. */
     private fun withQueueTracks(play: (List<Track>, String?) -> Unit) {
-        // Ordered here, so the queue needs every page first, and it is a snapshot with no token.
-        if (_sortState.value.localSorting) getFullTracks { play(it, null) } else play(tracks.value, continuation.value)
+        when {
+            // Folded songs stay out only if every page is in first: the queue would walk later pages
+            // in unfolded. Shuffled or not, it plays what the page shows.
+            foldsAi.value -> getFullTracks { all -> play(all.filter { AiFilter.now.song(it) != Ai.Hide }, null) }
+            // Ordered here, so the queue needs every page first, and it is a snapshot with no token.
+            _sortState.value.localSorting -> getFullTracks { play(it, null) }
+            else -> play(tracks.value, continuation.value)
+        }
     }
 
     private fun resetData() {
+        _showAi.value = false
         _uiState.value = Loading
         _playlistEntity.value = null
         _removed.value = 0
@@ -501,6 +527,8 @@ class PlaylistViewModel(
                     )
                     // Before Success, so nothing waiting on it reads the track list half-built.
                     _tracksListState.value = ListState.LOADING
+                    // Before Success too: the AI fold reads it, and a copy on this phone never folds.
+                    listFromYouTube = false
                     _uiState.value =
                         Success(
                             data =
@@ -519,7 +547,6 @@ class PlaylistViewModel(
                                     year = playlistEntity.year ?: now().year.toString(),
                                 ),
                         )
-                    listFromYouTube = false
                     playlistEntity.tracks?.let {
                         songRepository
                             .getSongsByListVideoId(it)
@@ -560,7 +587,19 @@ class PlaylistViewModel(
         data: PlaylistState,
         dynamic: Boolean?,
     ) {
-        val loadedList = tracks.value
+        if (foldsAi.value) {
+            withQueueTracks { all, _ -> shufflePlay(data, dynamic, all, null) }
+        } else {
+            shufflePlay(data, dynamic, tracks.value, continuation.value)
+        }
+    }
+
+    private fun shufflePlay(
+        data: PlaylistState,
+        dynamic: Boolean?,
+        loadedList: List<Track>,
+        token: String?,
+    ) {
         if (loadedList.isEmpty()) {
             makeToast(getString(Res.string.playlist_is_empty))
             return
@@ -571,7 +610,7 @@ class PlaylistViewModel(
                 playlistId = data.id,
                 playlistName = data.title,
                 playlistType = PlaylistType.PLAYLIST,
-                continuation = continuation.value,
+                continuation = token,
                 shuffle = true,
                 dynamic = dynamic,
             ),

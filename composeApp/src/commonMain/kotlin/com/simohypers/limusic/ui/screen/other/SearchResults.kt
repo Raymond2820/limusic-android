@@ -1,5 +1,10 @@
 package com.simohypers.limusic.ui.screen.other
 
+import com.simohypers.limusic.domain.utils.Ai
+import com.simohypers.limusic.domain.utils.AiList
+import com.simohypers.limusic.ui.component.AiBadge
+import com.simohypers.limusic.ui.component.AiFoldLine
+import com.simohypers.limusic.ui.component.aiFilter
 import com.simohypers.limusic.ui.component.ArtistMenu
 import com.simohypers.limusic.ui.theme.rounded
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -140,6 +145,19 @@ internal fun SearchScreenState.rowTracks(): List<Track> =
         else -> emptyList()
     }
 
+/**
+ * Songs and videos from AI artists folded away (desktop's D128), and how many of each were. Cards
+ * are not folded: they carry the badge.
+ */
+internal fun SearchScreenState.foldAi(ai: AiList): Pair<SearchScreenState, Pair<Int, Int>> {
+    if (ai.isEmpty()) return this to (0 to 0)
+    val songs = searchSongsResult.filter { ai.song(it.artists) != Ai.Hide }
+    val top = topSongs.filter { ai.song(it.artists) != Ai.Hide }
+    val videos = searchVideosResult.filter { ai.song(it.artists) != Ai.Hide }
+    val hidden = (searchSongsResult.size - songs.size + topSongs.size - top.size) to (searchVideosResult.size - videos.size)
+    return copy(searchSongsResult = songs, topSongs = top, searchVideosResult = videos) to hidden
+}
+
 /** How many columns a chip's grid takes; rows and All's sections span them all. */
 internal fun SearchType.gridColumns(wide: Boolean): Int =
     when (this) {
@@ -166,6 +184,9 @@ internal fun LazyGridScope.searchResults(
     sharedViewModel: SharedViewModel,
     onSongMenu: (Track) -> Unit,
     onSeeAll: (SearchType) -> Unit,
+    // Songs and videos the AI filter folded away: (songs, videos).
+    aiHidden: Pair<Int, Int> = 0 to 0,
+    onShowAi: () -> Unit = {},
 ) {
     val songRow: @Composable (Track, String, PaddingValues) -> Unit = { track, clickType, padding ->
         SongFullWidthItems(
@@ -272,6 +293,14 @@ internal fun LazyGridScope.searchResults(
 
         SearchType.PODCASTS -> items(state.searchPodcastsResult) { HomeItemContentPlaylist(onClick = { openPlaylist(it) }, data = it, fillMaxWidth = true) }
     }
+    val hidden =
+        when (state.searchType) {
+            SearchType.ALL -> aiHidden.first + aiHidden.second
+            SearchType.SONGS -> aiHidden.first
+            SearchType.VIDEOS -> aiHidden.second
+            else -> 0
+        }
+    if (hidden > 0) item(span = fullSpan) { AiFoldLine(hidden, onShowAi, Modifier.padding(top = 8.dp)) }
 }
 
 // The collection pages' tighter rows, with the art at the headers' 16dp.
@@ -508,12 +537,15 @@ private fun VideoCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp),
         )
-        Text(
-            text = video.artists?.map { it.name }?.connectArtists().orEmpty(),
-            style = typo().bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (aiFilter().song(video.artists) != Ai.Clean) AiBadge(Modifier.padding(end = 4.dp))
+            Text(
+                text = video.artists?.map { it.name }?.connectArtists().orEmpty(),
+                style = typo().bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subscribers">%1$s 个订阅者</string>
+    <string name="view_count">%1$s 次观看</string>
+    <string name="liked">喜欢</string>
+    <string name="liked_songs">喜欢的歌曲</string>
+    <string name="liked_songs_by">被 %1$s 喜欢</string>
+    <plurals name="liked_songs_count">
+        <item quantity="one">%1$d song</item>
+        <item quantity="other">%1$d 首歌</item>
+    </plurals>
+    <string name="like">喜欢</string>
+    <string name="dislike">不喜欢</string>
+    <string name="download">下载</string>
+    <string name="downloaded">已下载</string>
+    <string name="library_downloads">下载</string>
+    <string name="new_playlist">创建新歌单</string>
+    <string name="see_all">查看全部</string>
+    <string name="downloading">下载中</string>
+    <string name="show">显示</string>
+    <string name="live_badge">直播</string>
+    <string name="followed">已关注</string>
+</resources>

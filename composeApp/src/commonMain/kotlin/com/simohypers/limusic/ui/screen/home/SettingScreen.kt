@@ -1,5 +1,7 @@
 package com.simohypers.limusic.ui.screen.home
 
+import limusic.composeapp.generated.resources.remove
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -184,6 +186,26 @@ import com.simohypers.limusic.domain.mediaservice.queue.SHUFFLE_WHOLE_QUEUE_KEY
 import com.simohypers.limusic.domain.mediaservice.queue.STICKY_SHUFFLE_KEY
 import org.koin.compose.viewmodel.koinViewModel
 import limusic.composeapp.generated.resources.Res
+import limusic.composeapp.generated.resources.blocked_artists
+import limusic.composeapp.generated.resources.hide_ai
+import limusic.composeapp.generated.resources.hide_ai_hint
+import limusic.composeapp.generated.resources.ai_marked_label
+import limusic.composeapp.generated.resources.ai_not_ai
+import limusic.composeapp.generated.resources.ai_status
+import limusic.composeapp.generated.resources.ai_status_empty
+import limusic.composeapp.generated.resources.ai_licence_aislist
+import limusic.composeapp.generated.resources.ai_licence_soundproof
+import com.simohypers.limusic.ui.component.AiLinks
+import com.simohypers.limusic.ui.component.aiFilter
+import com.simohypers.limusic.expect.DateStyle
+import com.simohypers.limusic.expect.formatGrouped
+import com.simohypers.limusic.expect.formatLocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
+import limusic.composeapp.generated.resources.blocked_artists_empty
+import limusic.composeapp.generated.resources.blocked_artists_hint
+import limusic.composeapp.generated.resources.unblock
 import limusic.composeapp.generated.resources.about
 import limusic.composeapp.generated.resources.animated_artwork_info
 import limusic.composeapp.generated.resources.app_log
@@ -1121,6 +1143,58 @@ fun SettingScreen(
                                 smallSubtitle = true,
                                 switch = (radioAudioOnly to { viewModel.setRadioAudioOnly(it) }),
                             )
+                        }
+                        // Desktop's AI-generated music, between Videos and Blocked artists. Off by default; a
+                        // correction row goes back to what the lists say on tap.
+                        val aiOn by viewModel.aiFilterOn.collectAsStateWithLifecycle()
+                        val aiCorrections by viewModel.aiCorrections.collectAsStateWithLifecycle()
+                        SettingGroup(title = null) {
+                            SettingItem(
+                                title = stringResource(Res.string.hide_ai),
+                                subtitle = stringResource(Res.string.hide_ai_hint),
+                                smallSubtitle = true,
+                                switch = (aiOn to { viewModel.setAiFilter(it) }),
+                                otherView = if (aiOn) ({ AiListsStatus() }) else null,
+                            )
+                            if (aiOn) {
+                                aiCorrections.forEach { (artist, marked) ->
+                                    SettingItem(
+                                        title = artist.name,
+                                        subtitle = stringResource(if (marked) Res.string.ai_marked_label else Res.string.ai_not_ai),
+                                        smallSubtitle = true,
+                                        value = stringResource(Res.string.remove),
+                                        onClick = { viewModel.forgetAi(artist) },
+                                    )
+                                }
+                            }
+                        }
+                        // Desktop's Blocked artists, beside Videos. A row unblocks on tap.
+                        val blocked by viewModel.blockedArtists.collectAsStateWithLifecycle()
+                        SettingGroup(title = null) {
+                            SettingItem(
+                                title = stringResource(Res.string.blocked_artists),
+                                subtitle = stringResource(Res.string.blocked_artists_hint),
+                                smallSubtitle = true,
+                                otherView =
+                                    if (blocked.isEmpty()) {
+                                        {
+                                            Text(
+                                                stringResource(Res.string.blocked_artists_empty),
+                                                style = typo().bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                            )
+                            blocked.forEach { artist ->
+                                SettingItem(
+                                    title = artist.name,
+                                    value = stringResource(Res.string.unblock),
+                                    onClick = { viewModel.unblockArtist(artist) },
+                                )
+                            }
                         }
                         if (getPlatform() == Platform.Android) {
                             SettingGroup(title = stringResource(Res.string.audio)) {
@@ -2513,3 +2587,32 @@ internal fun SettingAlertDialog(viewModel: SettingsViewModel) {
         )
     }
 }
+
+/** How many artists the lists hold and when they were built, and the credits each licence asks for. */
+@Composable
+private fun AiListsStatus() {
+    val ai = aiFilter()
+    val uriHandler = LocalUriHandler.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            if (ai.entries > 0) {
+                val day = Instant.fromEpochSeconds(ai.builtAt).toLocalDateTime(TimeZone.currentSystemDefault()).date
+                stringResource(Res.string.ai_status, formatGrouped(ai.entries.toLong()), formatLocalDate(day, DateStyle.MEDIUM))
+            } else {
+                stringResource(Res.string.ai_status_empty)
+            },
+            style = typo().bodySmall,
+            color = muted,
+        )
+        for ((text, url) in listOf(Res.string.ai_licence_aislist to AiLinks.AISLIST, Res.string.ai_licence_soundproof to AiLinks.SOUNDPROOF)) {
+            Text(
+                stringResource(text),
+                style = typo().bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { uriHandler.openUri(url) },
+            )
+        }
+    }
+}
+

@@ -109,6 +109,6 @@ class VisionOsFallbackTest {
 
     @Test
     fun aNetworkFailureDoesNotAskOneOhTwo() {
-        assertFalse(playerRefused(null, java.io.IOException("timeout")))
+        assertFalse(playerRefused(null, kotlinx.io.IOException("timeout")))
     }
 }

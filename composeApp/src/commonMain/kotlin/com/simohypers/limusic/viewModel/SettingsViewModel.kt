@@ -57,6 +57,15 @@ import kotlinx.coroutines.withContext
 import org.koin.core.component.inject
 import com.simohypers.limusic.lastfm.isLastfmAvailable
 import org.jetbrains.compose.resources.getString as formatString
+import com.simohypers.limusic.domain.utils.BlockedArtist
+import com.simohypers.limusic.domain.utils.blockedArtists
+import com.simohypers.limusic.domain.utils.unblockArtist
+import com.simohypers.limusic.domain.utils.aiAllowed
+import com.simohypers.limusic.domain.utils.aiFilterOn
+import com.simohypers.limusic.domain.utils.aiMarked
+import com.simohypers.limusic.domain.utils.forgetAi
+import com.simohypers.limusic.domain.utils.setAiFilter
+import limusic.composeapp.generated.resources.unblocked_artist
 import limusic.composeapp.generated.resources.Res
 import limusic.composeapp.generated.resources.backup_create_failed
 import limusic.composeapp.generated.resources.backup_create_success
@@ -902,6 +911,30 @@ class SettingsViewModel(
      * the DataStore flow, which emits again on every write. Calling the getter here would only
      * stack a second collector on each toggle.
      */
+    val blockedArtists: StateFlow<List<BlockedArtist>> =
+        dataStoreManager.blockedArtists().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val aiFilterOn: StateFlow<Boolean> = dataStoreManager.aiFilterOn().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** The listener's AI corrections, each with whether it marks (true) or clears (false) the artist. */
+    val aiCorrections: StateFlow<List<Pair<BlockedArtist, Boolean>>> =
+        combine(dataStoreManager.aiMarked(), dataStoreManager.aiAllowed()) { marked, allowed -> marked.map { it to true } + allowed.map { it to false } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun setAiFilter(on: Boolean) {
+        viewModelScope.launch { dataStoreManager.setAiFilter(on) }
+    }
+
+    fun forgetAi(artist: BlockedArtist) {
+        viewModelScope.launch { dataStoreManager.forgetAi(artist.key) }
+    }
+
+    fun unblockArtist(artist: BlockedArtist) {
+        viewModelScope.launch {
+            if (dataStoreManager.unblockArtist(artist.key)) makeToast(formatString(Res.string.unblocked_artist, artist.name))
+        }
+    }
+
     fun setRadioAudioOnly(audioOnly: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setRadioAudioOnly(audioOnly)

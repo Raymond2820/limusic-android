@@ -1,5 +1,8 @@
 package com.simohypers.limusic.ui.screen.other
 
+import com.simohypers.limusic.domain.utils.Ai
+import com.simohypers.limusic.ui.component.AiFoldLine
+import com.simohypers.limusic.ui.component.aiFilter
 import com.simohypers.limusic.ui.screen.library.SpotifySourceButton
 import com.simohypers.limusic.ui.theme.rounded
 import androidx.compose.material3.MaterialTheme
@@ -180,13 +183,17 @@ fun PlaylistScreen(
 
     val selection = rememberTrackSelection()
     val rows = remember(tracks) { keyedRows(tracks) }
+    // Someone else's playlist folds songs from AI artists away until Show (desktop's D128).
+    val folding by viewModel.foldsAi.collectAsStateWithLifecycle()
+    val ai = aiFilter()
+    val unfolded = remember(rows, folding, ai) { if (folding) rows.filter { (_, it) -> ai.song(it) != Ai.Hide } else rows }
     // Filtered as keyed rows, so a pick the search hides is still that row.
     val shownRows =
-        remember(rows, query, showSearchBar) {
+        remember(unfolded, query, showSearchBar) {
             if (query.isEmpty() || !showSearchBar) {
-                rows
+                unfolded
             } else {
-                rows.filter { (_, it) ->
+                unfolded.filter { (_, it) ->
                     it.title.contains(query, ignoreCase = true) ||
                         it.artists?.joinToString(", ")?.contains(query, ignoreCase = true) == true
                 }
@@ -217,7 +224,8 @@ fun PlaylistScreen(
             }
         }
 
-    LaunchedEffect(key1 = shouldStartPaginate.value) {
+    // Also on each page landing: one the AI fold emptied adds no rows, and the trigger stays true.
+    LaunchedEffect(shouldStartPaginate.value, tracksListState) {
         Logger.d(tag, "shouldStartPaginate: ${shouldStartPaginate.value}")
         Logger.d(tag, "tracksListState: $tracksListState")
         Logger.d(tag, "Continuation: $continuation")
@@ -508,6 +516,9 @@ fun PlaylistScreen(
                                 )
                             }
                         }
+                    }
+                    if (rows.size > unfolded.size) {
+                        item(key = "ai_fold") { AiFoldLine(rows.size - unfolded.size, viewModel::showAi) }
                     }
                     when (tracksListState) {
                         ListState.IDLE -> {

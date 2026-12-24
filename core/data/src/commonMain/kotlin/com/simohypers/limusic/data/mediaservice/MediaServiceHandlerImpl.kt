@@ -69,7 +69,9 @@ import com.simohypers.limusic.domain.mediaservice.queue.nextShuffleMode
 import com.simohypers.limusic.domain.mediaservice.queue.setShuffle
 import com.simohypers.limusic.domain.mediaservice.queue.suggestionAnchor
 import com.simohypers.limusic.domain.mediaservice.handler.ShuffleMode
+import com.simohypers.limusic.domain.utils.BlockList
 import com.simohypers.limusic.domain.utils.Resource
+import com.simohypers.limusic.domain.utils.pickFilter
 import com.simohypers.limusic.domain.utils.isRadioQueueId
 import com.simohypers.limusic.domain.mediaservice.handler.SimpleMediaState
 import com.simohypers.limusic.domain.mediaservice.handler.SleepTimerState
@@ -1259,13 +1261,29 @@ internal class MediaServiceHandlerImpl(
         if (extending || !autoplayOn() || q.hydrating == gen || player.repeatMode != PlayerConstants.REPEAT_MODE_OFF) return 0
         if (q.items.size - q.current > 2) return 0
         val last = q.items.lastOrNull() ?: return 0
+        val seed = q.radioSeed ?: "RDAMVM${last.videoId}"
+        val own = "RDAMVM${last.videoId}"
         extending = true
-        val page =
-            try {
-                radioPage(last.videoId, q.radioSeed ?: "RDAMVM${last.videoId}")?.let { freshened(it) }
-            } finally {
-                extending = false
-            }
+        try {
+            val added = absorbRadio(gen, last.videoId, seed)
+            // A radio window can come back all blocked or AI (or nothing but the anchor), and the same seed
+            // from the same anchor answers the same page, so once: the last song's own radio. Only for
+            // a listener who blocked anyone or hides AI, never past a bot check, never for a queue that moved on.
+            if (added > 0 || seed == own || generation != gen || !autoplayOn()) return added
+            if (PlaybackRefusals.blocked.value != null || dataStoreManager.pickFilter().isEmpty()) return 0
+            return absorbRadio(gen, last.videoId, own)
+        } finally {
+            extending = false
+        }
+    }
+
+    /** One radio page into autoplay's tail. 0 when it failed, added nothing, or the queue moved on. */
+    private suspend fun absorbRadio(
+        gen: Long,
+        videoId: String,
+        seed: String,
+    ): Int {
+        val page = radioPage(videoId, seed)?.let { freshened(it) }
         // Switched off, or another queue started, while it was fetched.
         if (page == null || generation != gen || !autoplayOn()) return 0
         val added = q.absorbAutoplay(page)
@@ -1410,6 +1428,23 @@ internal class MediaServiceHandlerImpl(
 
     override fun clearQueued() {
         if (q.retainUpcoming { !it.queued && !it.queuedEnd }) sync()
+    }
+
+    override suspend fun purgeBlocked(blocks: BlockList) {
+        if (followingRoom || blocks.isEmpty()) return
+        if (q.retainUpcoming { !blocks.blocks(it) }) sync()
+        // After the purge, so the skip can't land on another blocked song. Blocking the artist you
+        // hear should be heard.
+        val playing = q.items.getOrNull(q.current) ?: return
+        if (!blocks.blocks(playing) || player.playbackState == PlayerConstants.STATE_IDLE) return
+        // Silent first: on the last song next() waits for autoplay's radio page.
+        val wasPlaying = player.playWhenReady
+        player.playWhenReady = false
+        next()
+        // Nothing to move on to (the last song with autoplay off, or repeat wrapped onto a blocked
+        // one): stay stopped rather than play what was just blocked.
+        val now = q.items.getOrNull(q.current)
+        player.playWhenReady = wasPlaying && now != null && now !== playing && !blocks.blocks(now)
     }
 
     override suspend fun playNext(

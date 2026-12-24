@@ -17,6 +17,7 @@ import kotlinx.coroutines.IO
 import org.koin.dsl.module
 import com.simohypers.limusic.common.AppIdentity
 import com.simohypers.limusic.lyrics.LimusicLyrics
+import com.simohypers.limusic.data.ai.AiLists
 import com.simohypers.limusic.lyrics.LyricsProviders
 import com.simohypers.limusic.lyrics.AppleMusicClient
 import kotlin.time.ExperimentalTime
@@ -70,6 +71,11 @@ val databaseModule =
         // A debug build can point at a local copy of the server (AppIdentity.lyricsServer).
         single {
             LimusicLyrics(get<AppIdentity>().lyricsServer.ifBlank { LimusicLyrics.URL })
+        }
+
+        // At start: it builds the AI filter fetches wait on (empty while the switch is off).
+        single(createdAtStart = true) {
+            AiLists(get(), get<AppIdentity>().lyricsServer.ifBlank { LimusicLyrics.URL })
         }
 
         // Not created at start, unlike the rest: nothing needs it until someone opens the AutoEq

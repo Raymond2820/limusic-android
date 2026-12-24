@@ -23,7 +23,9 @@ import com.simohypers.limusic.domain.mediaservice.handler.MediaPlayerHandler
 import com.simohypers.limusic.domain.repository.SongRepository
 import com.simohypers.limusic.domain.utils.MusicVideoType
 import com.simohypers.limusic.domain.utils.Resource
+import com.simohypers.limusic.domain.utils.pickFilter
 import com.simohypers.limusic.domain.utils.isRadioQueueId
+import com.simohypers.limusic.domain.utils.withoutBlocked
 import com.simohypers.limusic.kotlinytmusicscraper.YouTube
 import com.simohypers.limusic.kotlinytmusicscraper.models.SongItem
 import com.simohypers.limusic.kotlinytmusicscraper.models.WatchEndpoint
@@ -458,7 +460,9 @@ internal class SongRepositoryImpl(
                                 playlistId.startsWith("RRDAMVM") || playlistId.isRadioQueueId()
                             data.addAll(next.items.preferAudioWhenRadioAudioOnly(isRadio))
                             newContinuation = next.continuation
-                            emit(Pair(data.toListTrack(), newContinuation))
+                            val tracks = data.toListTrack()
+                            // A radio is what Limusic picked: blocked artists stay out of it.
+                            emit(Pair(if (isRadio) ArrayList(tracks.withoutBlocked(dataStoreManager.pickFilter())) else tracks, newContinuation))
                         }.onFailure { exception ->
                             Logger.w(TAG, "getContinueTrack: $exception")
                             emit(Pair(null, null))
@@ -662,7 +666,8 @@ internal class SongRepositoryImpl(
                                 .preferAudioWhenRadioAudioOnly(isRadio = true),
                         )
                         val nextContinuation = next.continuation
-                        emit(Resource.Success<Pair<List<Track>, String?>>(Pair(data.toListTrack().toList(), nextContinuation)))
+                        val tracks = data.toListTrack().withoutBlocked(dataStoreManager.pickFilter(), videoId)
+                        emit(Resource.Success<Pair<List<Track>, String?>>(Pair(tracks, nextContinuation)))
                     }.onFailure { exception ->
                         Logger.w(TAG, "getRelatedData: $exception")
                         emit(Resource.Error<Pair<List<Track>, String?>>(exception.message.toString()))
@@ -680,7 +685,13 @@ internal class SongRepositoryImpl(
                             next.items.preferAudioWhenRadioAudioOnly(
                                 isRadio = endpoint.playlistId?.isRadioQueueId() == true,
                             )
-                        emit(Resource.Success(Pair(items.toListTrack(), next.continuation)))
+                        // A radio (or a bare song's automix) loses blocked artists, keeping the seed; a
+                        // playlist played through `next` is the user's pick and plays whole.
+                        val radio = endpoint.playlistId?.isRadioQueueId() != false
+                        // Radio audio only swaps a video seed for its song: that one is the seed too.
+                        val twin = next.items.firstOrNull { it.id == endpoint.videoId }?.counterpart?.id
+                        val tracks = items.toListTrack().let { if (radio) it.withoutBlocked(dataStoreManager.pickFilter(), endpoint.videoId, twin) else it }
+                        emit(Resource.Success(Pair(tracks, next.continuation)))
                     }.onFailure {
                         Logger.w(TAG, "getRadioFromEndpoint: $it")
                         emit(Resource.Error(it.message ?: "Error"))

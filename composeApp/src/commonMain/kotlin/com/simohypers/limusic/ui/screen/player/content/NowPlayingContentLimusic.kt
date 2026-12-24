@@ -801,7 +801,7 @@ private fun TitleRow(
         Column(Modifier.weight(1f)) {
             // Like sits on the title's line, not between title and artist.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TitleWithSuggestedMark(state.suggested, Modifier.weight(1f), size = 16.dp) { weight ->
+                TitleWithSuggestedMark(state.suggested, Modifier.weight(1f), size = 16.dp, ai = state.isAi) { weight ->
                     Text(
                         text = state.screenData.nowPlayingTitle,
                         style = typo().titleLarge,

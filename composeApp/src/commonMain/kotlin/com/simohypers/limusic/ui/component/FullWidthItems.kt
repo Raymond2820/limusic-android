@@ -1,5 +1,6 @@
 package com.simohypers.limusic.ui.component
 
+import com.simohypers.limusic.domain.utils.Ai
 import com.simohypers.limusic.ui.theme.rounded
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -351,6 +352,11 @@ fun SongFullWidthItems(
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                         }
+                    }
+                    val ai = aiFilter()
+                    val aiVerdict = track?.let(ai::song) ?: songEntity?.let(ai::song) ?: Ai.Clean
+                    if (aiVerdict != Ai.Clean) {
+                        AiBadge(Modifier.padding(end = 5.dp), color = if (forceDark) contentColor else MaterialTheme.colorScheme.primary)
                     }
                     // Where the explicit mark goes: it says where the track came from, and the
                     // title keeps its whole width. Read out with the row.

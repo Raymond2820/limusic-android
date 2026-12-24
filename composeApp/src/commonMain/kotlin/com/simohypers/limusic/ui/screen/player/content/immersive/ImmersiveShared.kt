@@ -1,5 +1,6 @@
 package com.simohypers.limusic.ui.screen.player.content.immersive
 
+import com.simohypers.limusic.ui.component.AiBadge
 import com.simohypers.limusic.ui.theme.rounded
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -424,6 +425,7 @@ internal fun ImmersiveCompactHeader(
                 if (state.screenData.isExplicit) {
                     ExplicitBadge(modifier = Modifier.size(20.dp).padding(end = 4.dp))
                 }
+                if (state.isAi) AiBadge(Modifier.padding(end = 4.dp), color = typography.compactArtist.color)
                 Text(
                     text = state.screenData.artistName,
                     style = typography.compactArtist,

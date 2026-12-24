@@ -1,5 +1,6 @@
 package com.simohypers.limusic.ui.screen.other
 
+import com.simohypers.limusic.ui.component.aiFilter
 import com.simohypers.limusic.ui.theme.rounded
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -180,7 +181,7 @@ fun SearchScreen(
     val uriHandler = LocalUriHandler.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val searchScreenState by searchViewModel.searchScreenState.collectAsStateWithLifecycle()
+    val fetchedState by searchViewModel.searchScreenState.collectAsStateWithLifecycle()
     val uiState by searchViewModel.searchScreenUIState.collectAsStateWithLifecycle()
     val searchHistory by searchViewModel.searchHistory.collectAsStateWithLifecycle()
     val moodAndGenres by searchViewModel.moodAndGenres.collectAsStateWithLifecycle()
@@ -188,6 +189,10 @@ fun SearchScreen(
 
     var searchUIType by rememberSaveable { mutableStateOf(SearchUIType.EMPTY) }
     var searchText by rememberSaveable { mutableStateOf("") }
+    // Songs and videos from AI artists folded away until Show, which lasts until the next search.
+    var showAi by remember(searchText) { mutableStateOf(false) }
+    val ai = aiFilter()
+    val (searchScreenState, aiHidden) = remember(fetchedState, ai, showAi) { if (showAi) fetchedState to (0 to 0) else fetchedState.foldAi(ai) }
     var isSearchSubmitted by rememberSaveable { mutableStateOf(false) }
     var isExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -617,7 +622,7 @@ fun SearchScreen(
                                     }
                                 }
 
-                                uiState is SearchScreenUIState.Success && searchScreenState.hasResults() -> {
+                                uiState is SearchScreenUIState.Success && fetchedState.hasResults() -> {
                                     val columns = searchScreenState.searchType.gridColumns(wide = !isMobilePortrait)
                                     // A card grid keeps Home's 6dp edge (its cards carry 10dp more); rows and sections bring their own 16dp.
                                     val side = if (columns > 1) 6.dp else 0.dp
@@ -638,6 +643,8 @@ fun SearchScreen(
                                             sharedViewModel = sharedViewModel,
                                             onSongMenu = { onMoreClick(it.toSongEntity()) },
                                             onSeeAll = showChip,
+                                            aiHidden = aiHidden,
+                                            onShowAi = { showAi = true },
                                         )
                                     }
                                 }

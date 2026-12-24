@@ -250,7 +250,7 @@
     <string name="sleep_timer_hour">1 hora</string>
     <string name="sleep_timer_end">Al final de la canción</string>
     <string name="sleep_timer_custom">Personalizado</string>
-    <string name="sleep_timer_start">Inicio</string>
+    <string name="sleep_timer_start">Iniciar</string>
     <string name="sleep_timer_left">%1$d min restantes</string>
     <string name="sleep_timer_after_song">Detener después de esta canción</string>
     <string name="sleep_timer_pauses_at">Se detiene a las %1$s</string>

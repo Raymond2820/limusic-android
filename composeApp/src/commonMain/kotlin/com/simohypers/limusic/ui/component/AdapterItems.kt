@@ -1,5 +1,6 @@
 package com.simohypers.limusic.ui.component
 
+import com.simohypers.limusic.domain.utils.Ai
 import com.simohypers.limusic.ui.theme.rounded
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -606,87 +607,100 @@ fun HomeItemContentPlaylist(
                         .wrapContentHeight(align = Alignment.CenterVertically)
                         .padding(top = 8.dp),
             )
-            Text(
-                text =
-                    subtitle ?: when (data) {
-                        is Content -> {
-                            data.description
-                                ?: if (data.playlistId == null) {
-                                    (
-                                        if (!data.artists.isNullOrEmpty()) {
-                                            data.artists
-                                                .toListName()
-                                                .connectArtists()
-                                        } else {
-                                            stringResource(Res.string.album)
-                                        }
-                                    )
-                                } else {
-                                    stringResource(Res.string.playlist)
-                                }
-                        }
+            // Desktop's AI chip on the card's line, for an album or artist the filter names.
+            val ai = aiFilter()
+            val aiCard =
+                when (data) {
+                    is Content -> ai.card(data)
+                    is AlbumsResult -> ai.song(data.artists)
+                    is AlbumEntity -> ai.song(data.artistName.orEmpty().mapIndexed { i, name -> Artist(data.artistId?.getOrNull(i), name) })
+                    else -> Ai.Clean
+                } != Ai.Clean
+            Row(textWidth, verticalAlignment = Alignment.CenterVertically) {
+                if (aiCard) AiBadge(Modifier.padding(end = 4.dp))
+                Text(
+                    text =
+                        subtitle ?: when (data) {
+                            is Content -> {
+                                data.description
+                                    ?: if (data.playlistId == null) {
+                                        (
+                                            if (!data.artists.isNullOrEmpty()) {
+                                                data.artists
+                                                    .toListName()
+                                                    .connectArtists()
+                                            } else {
+                                                stringResource(Res.string.album)
+                                            }
+                                        )
+                                    } else {
+                                        stringResource(Res.string.playlist)
+                                    }
+                            }
 
-                        is com.simohypers.limusic.domain.data.model.mood.genre.Content -> {
-                            data.title.subtitle
-                        }
+                            is com.simohypers.limusic.domain.data.model.mood.genre.Content -> {
+                                data.title.subtitle
+                            }
 
-                        is com.simohypers.limusic.domain.data.model.mood.moodmoments.Content -> {
-                            data.subtitle
-                        }
+                            is com.simohypers.limusic.domain.data.model.mood.moodmoments.Content -> {
+                                data.subtitle
+                            }
 
-                        is LocalPlaylistEntity -> {
-                            stringResource(Res.string.you)
-                        }
+                            is LocalPlaylistEntity -> {
+                                stringResource(Res.string.you)
+                            }
 
-                        is PlaylistsResult -> {
-                            data.author
-                        }
+                            is PlaylistsResult -> {
+                                data.author
+                            }
 
-                        is AlbumEntity -> {
-                            data.artistName?.connectArtists() ?: stringResource(Res.string.album)
-                        }
+                            is AlbumEntity -> {
+                                data.artistName?.connectArtists() ?: stringResource(Res.string.album)
+                            }
 
-                        is PlaylistEntity -> {
-                            data.author ?: stringResource(Res.string.playlist)
-                        }
+                            is PlaylistEntity -> {
+                                data.author ?: stringResource(Res.string.playlist)
+                            }
 
-                        is ResultSingle -> {
-                            data.year
-                        }
+                            is ResultSingle -> {
+                                data.year
+                            }
 
-                        is ResultAlbum -> {
-                            data.year
-                        }
+                            is ResultAlbum -> {
+                                data.year
+                            }
 
-                        is ResultPlaylist -> {
-                            data.author
-                        }
+                            is ResultPlaylist -> {
+                                data.author
+                            }
 
-                        is PodcastsEntity -> {
-                            data.authorName
-                        }
+                            is PodcastsEntity -> {
+                                data.authorName
+                            }
 
-                        is AlbumsResult -> {
-                            data.year
-                        }
+                            is AlbumsResult -> {
+                                data.year
+                            }
 
-                        else -> {
-                            ""
-                        }
-                    },
-                style = typo().bodySmall,
-                minLines = 1,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier =
-                    textWidth
-                        .wrapContentHeight(align = Alignment.CenterVertically)
-                        .basicMarquee(
-                            initialDelayMillis = 2000,
-                            repeatDelayMillis = 2000,
-                            velocity = 25.dp,
-                        ),
-            )
+                            else -> {
+                                ""
+                            }
+                        },
+                    style = typo().bodySmall,
+                    minLines = 1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .wrapContentHeight(align = Alignment.CenterVertically)
+                            .basicMarquee(
+                                initialDelayMillis = 2000,
+                                repeatDelayMillis = 2000,
+                                velocity = 25.dp,
+                            ),
+                )
+            }
         }
     }
 }
@@ -767,6 +781,7 @@ fun QuickPicksItem(
                                 velocity = 25.dp,
                             ),
                 )
+                val aiCard = aiFilter().card(data) != Ai.Clean
                 LazyRow(verticalAlignment = Alignment.CenterVertically) {
                     item {
                         androidx.compose.animation.AnimatedVisibility(visible = data.isExplicit == true) {
@@ -779,6 +794,7 @@ fun QuickPicksItem(
                             )
                         }
                     }
+                    if (aiCard) item { AiBadge(Modifier.padding(end = 4.dp)) }
                     item {
                         Text(
                             text = data.artists.toListName().connectArtists(),
@@ -886,6 +902,7 @@ fun HomeItemSong(
                                 .weight(1f),
                     )
                 }
+                if (aiFilter().card(data) != Ai.Clean) AiBadge(Modifier.padding(end = 4.dp))
                 Text(
                     text =
                         listOfNotNull(
