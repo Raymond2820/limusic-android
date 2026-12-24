@@ -1,6 +1,8 @@
 package com.simohypers.limusic.data.backup
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.sqlite.driver.bundled.SQLITE_OPEN_READONLY
 import androidx.sqlite.SQLiteConnection
@@ -28,7 +30,8 @@ import kotlin.test.assertTrue
 /**
  * 8.6: the committed backups from `scripts/make-restore-fixtures.py` (built from Room's schema files, zipped by
  * Python's zipfile like java.util.zip would): version 30 stages and migrates to the current version with its rows,
- * a newer and a damaged one are refused. The simulator self-test takes the same files through the real restore.
+ * a newer and a damaged one are refused, and one made by the Android app (8.7) stages with its rows and settings.
+ * The simulator self-tests take the same files through the real restore.
  */
 class RestoreFixturesTest {
     private val fs = FileSystem.SYSTEM
@@ -88,6 +91,48 @@ class RestoreFixturesTest {
                 val prefs = store.data.first()
                 assertEquals("v30", prefs[stringPreferencesKey("restore_selftest_marker")])
                 assertTrue(prefs[DataStoreManagerImpl.COOKIE].orEmpty().startsWith("SAPISID=LmMadeUpAccountB"), "account B's cookie")
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+
+    /** 8.7: made by the Android debug app on the emulator (`scripts/seed-android-library.py`, then Settings > Backup). */
+    @Test
+    fun androidBackupStagesWithItsRowsAndSettings() =
+        runBlocking<Unit> {
+            val staged = IosRestore.stage(fixture("limusic-android.backup"), root, fs) { Long.MAX_VALUE }
+            assertEquals(34, staged.fromVersion)
+            assertEquals(5, staged.songs)
+            assertEquals(2, staged.playlists)
+            assertFalse(staged.signedIn, "made signed out")
+            assertTrue(staged.hasSettings)
+            assertFalse(staged.skippedDownloads)
+            assertTrue(staged.droppedSettings.isEmpty(), "${staged.droppedSettings}")
+
+            read(staged.staging / IosBackup.DATABASE_ENTRY) { db ->
+                assertEquals("ok", db.text("PRAGMA integrity_check"))
+                assertEquals("LmAndTrip01|LmAndTrip02|LmAndTrip04", db.text("SELECT group_concat(videoId, '|') FROM (SELECT videoId FROM song WHERE liked = 1 ORDER BY videoId)"))
+                assertEquals(
+                    "Android trip A:LmAndTrip01,LmAndTrip03,LmAndTrip05|Android trip B:LmAndTrip02,LmAndTrip04",
+                    db.text(
+                        "SELECT group_concat(t, '|') FROM (SELECT p.title || ':' || (SELECT group_concat(songId, ',') FROM " +
+                            "(SELECT songId FROM pair_song_local_playlist WHERE playlistId = p.id ORDER BY position)) AS t FROM local_playlist p ORDER BY p.id)",
+                    ),
+                )
+                assertEquals("LmAndArtistA", db.text("SELECT channelId FROM artist WHERE followed = 1"))
+            }
+            val job = SupervisorJob()
+            try {
+                val store =
+                    PreferenceDataStoreFactory.createWithPath(
+                        scope = CoroutineScope(Dispatchers.IO + job),
+                        produceFile = { staged.staging / IosBackup.SETTINGS_ENTRY },
+                    )
+                val prefs = store.data.first()
+                assertEquals("android", prefs[stringPreferencesKey("roundtrip_marker")])
+                assertEquals("LIGHT", prefs[stringPreferencesKey("theme_mode")])
+                assertEquals(7000, prefs[intPreferencesKey("crossfade_duration")])
+                assertEquals(1.25f, prefs[floatPreferencesKey("playback_speed")])
             } finally {
                 job.cancelAndJoin()
             }

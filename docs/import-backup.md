@@ -247,6 +247,10 @@ Everything else is in iosMain: composeApp `expect/ui/` (pickers, `restoreNative`
 - **Android round trip** (8.7), on the `Medium_Phone_API_37.0` emulator (`~/Library/Android/sdk`):
   - Android → iOS: install the debug APK, make a made-up library (no sign-in), back up through the app (adb input or by UI), copy the file into the simulator, restore, compare playlists, likes and settings.
   - iOS → Android: `adb push` the iOS backup to Download, restore in the Android app, then check with `run-as` + sqlite.
+  - **Done in 8.7** (`scripts/seed-android-library.py`, fixture `limusic-android.backup`, `RoundTripSelfTest`): both ways, the songs, likes, playlists (with their songs in order and `tracks`), the followed artist and the typed settings (string, int, float) came through unchanged; the only differences were the changes made on the other side. Findings:
+    - Android's backup holds its database with a WAL header (journal mode WAL); iOS staging converts it, as designed. iOS's `VACUUM INTO` file (rollback journal) restores on Android, which reopened it in WAL and left an empty `-wal`.
+    - Android writes keys of its own (`notification_asked_follow`, `library_unsynced`) and iOS its `visitor_data`; each side carries the other's along without effect. No value had to be dropped (a SYSTEM equalizer type would be, §5).
+    - Android's restore keeps no copy and gives no confirmation (§1): restoring the iOS file replaced the emulator's library at once. Nothing to change for the port.
 - **On the iPhone, by hand** (8.9): back up to iCloud Drive or Files; restore; restore the Android backup; import a Spotify export and a link; cancel each picker.
 
 ## 9. Risks, open questions, follow-ups

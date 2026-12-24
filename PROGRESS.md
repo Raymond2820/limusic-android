@@ -5,17 +5,17 @@ Keep it short: when a task is done, move it and its full notes to `docs/ios-hist
 
 ## Current state
 
-- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage, 8.5b restore apply-at-launch and 8.6 old/bad backups end to end done (simulator; not yet on the iPhone, 8.9).
+- Phase: 0–5 done; 7 (audio engine, branch `audio-engine`) done (7.13 skipped); 7.15c made Advanced the default. `audio-engine` fast-forwarded into `ios-port` and pushed (2026-12-23). 6 (native look) abandoned. 8 (import, backup, restore; branch `import-backup`) designed (`docs/import-backup.md`); 8.1 pickers, 8.2 zip, 8.3 Spotify import, 8.4 backup, 8.5a restore check-and-stage, 8.5b restore apply-at-launch, 8.6 old/bad backups end to end and 8.7 Android round trip (emulator ↔ simulator) done (not yet on the iPhone, 8.9).
 - Advanced engine: plays downloads, cache and streams (HLS/live through `StreamDeck`), with gapless, EQ/AutoEq, speed and pitch, crossfade and normalization. Chosen in Settings > Playback > Audio engine (next launch) or by `LIMUSIC_ENGINE`. Advanced is the default since 7.15c (no stored value means Advanced); Standard stays selectable, and two failed starts in a row go back to it.
 - Targets on the iPhone (Release): P1–P5 and P7–P9 met; numbers in `docs/audio-engine.md` (Measurements). P6 (start delay) was measured there only on the bare 7.2b graph, not on the finished Advanced engine.
 - Not yet checked on the iPhone on Advanced: a live broadcast, wired headphones out, a call in 7.15b (one worked in 7.6b), P6 (start delay) on the finished engine.
-- Android build: passes (assembleDebug, 2026-12-24, during 8.6)
+- Android build: passes (assembleDebug, 2026-12-24, during 8.7)
 - iOS build: the full app runs on the iPhone (15 Pro Max; UDID in `iosApp/local.env`): browse, search, sign-in, playback with background audio and lock screen, lyrics (romanized), share, downloads and offline play, app icon; unsigned Release .ipa via `scripts/build-ipa.sh`. Full detail at the end of phase 5: `docs/ios-history.md`.
 - In progress: none.
 
 ## Next up
 
-8.7 Android round trip on the `Medium_Phone_API_37.0` emulator (phase 8, branch `import-backup`).
+8.8 Swipe-back check (phase 8, branch `import-backup`).
 
 ## Tasks
 
@@ -49,8 +49,7 @@ Design: `docs/import-backup.md`. Decided 2026-12-23 (user): iOS backups don't in
 - [x] 8.5b Restore, apply at launch (§5 phase B): `RestoreAtLaunch` swap before Koin, `applied.json` + `rollback/`, confirmation after Koin, crash rollback, "Restore finished" / "Restore undone". **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
 
 - [x] 8.6 Older versions and bad files end to end: schema-30 fixture migrated and applied, damaged and newer refused through Settings > Restore, web view after another account's backup. **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
-- [ ] 8.7 Android round trip on the `Medium_Phone_API_37.0` emulator: an Android debug-app backup (made-up library, signed out) restored in the simulator, then an iOS backup restored on Android (`adb push`, check with `run-as` + sqlite).
-  Done when: playlists, likes and settings match both ways; findings in the design; the Android fixture committed to iosTest resources.
+- [x] 8.7 Android round trip: Android debug-app backup (made-up library, signed out) restored in the simulator, iOS backup restored on Android; rows and typed settings match both ways; fixture `limusic-android.backup`. **Done 2026-12-24**; notes in `docs/ios-history.md` (Phase 8).
 - [ ] 8.8 Swipe-back check: see whether edge-swipe back works on iOS now (Compose Navigation's back gesture); update the stale Known issue "PlatformBackHandler (no swipe-back yet)" to say what works and that `PlatformBackHandler` callers are still a no-op.
   Done when: that Known issue line is accurate.
 - [ ] 8.9 On the iPhone (needs the user at the phone): device-signed build, data kept (4.9 method). By hand: back up to iCloud Drive or Files; change something; restore (confirm, close, reopen: data matches, pre-restore copy in Files > On My iPhone > Limusic); restore the Android backup from 8.7; import a Spotify export and a link; cancel each picker. Then app.log off the phone.
@@ -118,6 +117,7 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 
 ## Log (last 10)
 
+2026-12-24  8.7  Android round trip: emulator backup (seeded, signed out) restored in the simulator, iOS backup on Android; rows + typed settings match both ways; RoundTripSelfTest 1/2/3 PASS
 2026-12-24  8.6  old/bad backups: v30 fixture migrated + applied, damaged/newer refused (live files unchanged, UI test), web view keeps its own account; self-test 1/2/3 PASS
 2026-12-24  8.5b  restore applied at launch: RestoreAtLaunch (swap before Koin, applied.json, rollback, confirm); self-tests 1/2 and crash/3 PASS; iosTest 102/102
 2026-12-23  8.5a  restore check and stage: IosRestore (zip, size, integrity, version, hash table, dry run, settings), alerts, pre-restore copy, pending.json; iosTest 15 cases pass
@@ -127,4 +127,3 @@ In `docs/ios-notes.md` (how each part works, build/test/self-test commands) and 
 2026-12-23  8.1  document pickers (open as copy, folder, save = folder + name); PickerSelfTest PASS; UI tests: Restore cancel, Import playlists from a picked JSON
 2026-12-23  8.0  phase 8 designed (docs/import-backup.md): pickers, zip, backup, staged restore, imports; tasks 8.1–8.9; no code changes
 2026-12-23  7.15c  user decided: Advanced is now the iOS default (no stored value = Advanced); Standard selectable, canary kept; checks pass
-2026-12-23  7.15b  checklist by hand on Advanced: all lines done confirmed fine; call, wired, live skipped; no revert, no Uncaught; one session counted as the day of use
