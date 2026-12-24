@@ -136,17 +136,20 @@ internal fun maybeSelfTestPicker() {
 }
 
 /**
- * For `PickerUITests`: `LIMUSIC_PICKER_FIXTURE=<file>` copies that file into the app's Documents at launch, so the
- * document picker shows it under On My iPhone > Limusic. Test builds only use it; it replaces a file of that name.
+ * For `PickerUITests`: `LIMUSIC_PICKER_FIXTURE=<file>[,<file>…]` copies those files into the app's Documents at
+ * launch, so the document picker shows them under On My iPhone > Limusic. Test builds only use it; it replaces files
+ * of those names.
  */
 internal fun maybePlacePickerFixture() {
-    val source = NSProcessInfo.processInfo.environment["LIMUSIC_PICKER_FIXTURE"] as? String ?: return
+    val sources = NSProcessInfo.processInfo.environment["LIMUSIC_PICKER_FIXTURE"] as? String ?: return
     val fm = NSFileManager.defaultManager
     val documents =
         fm.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, appropriateForURL = null, create = true, error = null)?.path
             ?: return
-    val target = "$documents/${source.substringAfterLast('/')}"
-    fm.removeItemAtPath(target, error = null)
-    val error = fileOp { err -> fm.copyItemAtPath(source, toPath = target, error = err) }
-    Logger.i(TAG, "picker fixture: ${error ?: "placed in Documents"} (${source.substringAfterLast('/')})")
+    for (source in sources.split(',')) {
+        val target = "$documents/${source.substringAfterLast('/')}"
+        fm.removeItemAtPath(target, error = null)
+        val error = fileOp { err -> fm.copyItemAtPath(source, toPath = target, error = err) }
+        Logger.i(TAG, "picker fixture: ${error ?: "placed in Documents"} (${source.substringAfterLast('/')})")
+    }
 }

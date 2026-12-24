@@ -198,6 +198,8 @@ This runs in `startLimusic()` after file logging starts and **before `startKoin`
 4. Download states follow the files through the existing `reconcileDownloads`: songs downloaded on this iPhone stay downloaded, the rest read "not downloaded". `download_twins.tsv` stays, and its stale twins are dropped by the existing merge.
 5. iOS state outside the backup stays as it was: the NSUserDefaults engine choice, and the sign-in web view's cookie store (WKWebsiteDataStore). If the backup's account differs from the web view's, signing out and in again may be needed. 8.6 checks this.
 
+**Checked in 8.6** (`OldBackupSelfTest`, made-up accounts A in the web view and B in the backup): after the restore the app's cookie and active account are B's, the web view still holds A, and the session refresh (`freshYouTubeJar`) returns nothing for B, since it takes the web view's jar only when its SAPISID is the saved one's; A's cookies stay where they were. So the accounts never mix, but B's session can't be renewed from the web view: once its cookies expire, signing in again is needed, and the sign-in page opens on A's session. Android is the same (its backup has no CookieManager data, and its refresh has the same guard). Left as a Known issue; nothing to change.
+
 Every step logs `restore: …` (info) to app.log. No cookie or token value is logged.
 
 **As built in 8.5b** (`RestoreAtLaunch.kt`): `applied.json` is written *before* the first rename, not after, so a launch killed mid-swap also rolls back. Live files move sidecars first and the database last; a rollback that finds the database in `rollback/` (or `hadDatabase` false) deletes the live database, `-wal` and `-shm` before moving the originals back, so a restored WAL never meets the original database. A failed confirmation (step 2) keeps `applied.json` and asks the user to close Limusic; the next launch rolls back.
@@ -231,7 +233,7 @@ Everything else is in iosMain: composeApp `expect/ui/` (pickers, `restoreNative`
   - zip round trip (`ZipWriter` → `openZip`), and reading a zip made by java.util.zip (fixture)
   - `unzipEntries` and `SpotifyReader.readFile` on a Spotify export fixture (same content as `SpotifyImportTest.exportZip`, Playlist10 after Playlist2)
   - validation fails cleanly, with the right message and no live file touched, on: a truncated zip, a zip with no `Music Database`, a damaged page, `user_version` 99, a foreign identity hash
-  - an older-version fixture built from `schemas/30.json` (create statements, `user_version`, master table, a few rows) migrates to 34 in staging with its rows kept
+  - an older-version fixture built from `schemas/30.json` (create statements, `user_version`, master table, a few rows) migrates to 34 in staging with its rows kept (8.6: `RestoreFixturesTest`, fixtures from `scripts/make-restore-fixtures.py`; the simulator's `OldBackupSelfTest` applies it for real)
   - the identity hash table matches the schema files
 - **Host test** (`:data:testAndroidHostTest`): a zip written by the iOS `ZipWriter` (committed fixture) reads through `ZipInputStream`.
 - **Simulator self-tests**, run like the others (`SIMCTL_CHILD_…`, results in app.log):

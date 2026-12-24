@@ -85,4 +85,5 @@ fun startLimusic() {
     maybeSelfTestPicker()
     maybeSelfTestBackup()
     maybeSelfTestRestore()
+    maybeSelfTestOldBackup()
 }

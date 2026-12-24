@@ -5,17 +5,25 @@ import XCTest
 /// (`LIMUSIC_PICKER_FIXTURE`), from On My iPhone > Limusic, and the result dialog must count it.
 /// 8.4: Backup's folder picker opens in On My iPhone > Limusic; Open saves the backup there (check it with
 /// `unzip -t` in the app's Documents afterwards).
+/// 8.6: Restore refuses the damaged and the newer backup from the picker, each with its own alert.
 /// `xcodebuild test ... -only-testing:iosAppUITests/PickerUITests`
 final class PickerUITests: XCTestCase {
     private var app: XCUIApplication!
     private let fixtureName = "limusic-import-fixture"
+    private let badBackups = [
+        (name: "limusic-damaged", message: "This backup is damaged and can't be restored"),
+        (name: "limusic-newer", message: "made by a newer Limusic (database version 35)"),
+    ]
 
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/\(fixtureName).json").path
-        app.launchEnvironment["LIMUSIC_PICKER_FIXTURE"] = fixture
+        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let fixture = here.appendingPathComponent("Fixtures/\(fixtureName).json").path
+        // 8.6: the bad backups from scripts/make-restore-fixtures.py, committed with the data module's iosTest.
+        let backups = here.appendingPathComponent("../../core/data/src/iosTest/resources/backups").standardized
+        let bad = badBackups.map { backups.appendingPathComponent("\($0.name).backup").path }
+        app.launchEnvironment["LIMUSIC_PICKER_FIXTURE"] = ([fixture] + bad).joined(separator: ",")
         app.launch()
         Thread.sleep(forTimeInterval: 8)
     }
@@ -67,6 +75,41 @@ final class PickerUITests: XCTestCase {
         XCTAssertFalse(any("label CONTAINS %@", "Restore in progress").exists, "no restore toast")
         XCTAssertFalse(any("label CONTAINS %@", "Restore Failed").exists, "no failure toast")
         XCTAssertTrue(any("label BEGINSWITH %@", "Restore").exists, "back on Settings > Data")
+    }
+
+    /// 8.6: Settings > Restore, pick each bad backup in the picker: its own "Restore Failed" alert, no confirmation,
+    /// and the app goes on (the self-test checks that the live files stay byte for byte the same).
+    func testRestoreRefusesBadBackups() {
+        for (index, backup) in badBackups.enumerated() {
+            if index == 0 { dataRow("Restore").tap() } else { any("label BEGINSWITH %@", "Restore").tap() }
+            XCTAssertTrue(app.buttons["Cancel"].firstMatch.waitForExistence(timeout: 15), "picker up")
+            let browse = app.buttons["Browse"].firstMatch
+            if browse.exists { browse.tap(); Thread.sleep(forTimeInterval: 2) }
+            let field = app.searchFields.firstMatch
+            if field.waitForExistence(timeout: 5) {
+                field.tap()
+                Thread.sleep(forTimeInterval: 1)
+                if let current = field.value as? String, !current.isEmpty, current != field.placeholderValue {
+                    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+                }
+                field.typeText(backup.name)
+                Thread.sleep(forTimeInterval: 3)
+            }
+            let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", backup.name)).firstMatch
+            if !file.waitForExistence(timeout: 8) { dump("restore-\(backup.name)-no-file") }
+            XCTAssertTrue(file.exists, "\(backup.name) in the picker")
+            file.tap()
+            let alert = app.alerts["Restore Failed"].firstMatch
+            let shown = alert.waitForExistence(timeout: 20)
+            shot("restore-\(backup.name)", wait: 0)
+            if !shown { dump("restore-\(backup.name)-tree") }
+            XCTAssertTrue(shown, "Restore Failed alert for \(backup.name)")
+            XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", backup.message)).firstMatch.exists, "\(backup.name)'s reason")
+            XCTAssertFalse(app.buttons["Replace"].exists, "no confirmation")
+            alert.buttons.firstMatch.tap()
+            Thread.sleep(forTimeInterval: 2)
+            XCTAssertEqual(app.state, .runningForeground, "app still running")
+        }
     }
 
     func testImportPickedFixture() {
