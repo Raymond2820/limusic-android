@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -602,6 +603,14 @@ fun NowPlayingScreenContent(
     var sliderValue by sliderValueState
     // Where the seek bar was grabbed, for the haptic tick on letting go.
     var seekGrabbedAt by remember { mutableFloatStateOf(-1f) }
+
+    // The 10 s stretch of the song the seek bar is on while dragging (-1: length unknown), for a tick at each new one.
+    var seekTickStep by remember { mutableLongStateOf(-1L) }
+
+    fun seekStep(percent: Float): Long {
+        val total = timelineState.value.total
+        return if (total > 0L) (percent / 100f * total / SEEK_TICK_MS).toLong() else -1L
+    }
     LaunchedEffect(isSliding) {
         if (isSliding) return@LaunchedEffect
         snapshotFlow { timelineState.value }.collect { timeline ->
@@ -778,12 +787,16 @@ fun NowPlayingScreenContent(
             },
             onArtworkBitmap = { sharedViewModel.setBitmap(it) },
             onSliderChange = { newValue ->
-                // One tick when the bar is grabbed, one when it is let go somewhere else (none while dragging, and
-                // a tap that seeks gets just the one).
+                // One tick when the bar is grabbed, one each 10 s of the song crossed while dragging, one when it
+                // is let go somewhere else (a tap that seeks gets just the one).
+                val step = seekStep(newValue)
                 if (!isSliding) {
                     PlayerHaptics.seek()
                     seekGrabbedAt = newValue
+                } else if (step != seekTickStep && step >= 0L) {
+                    PlayerHaptics.seek()
                 }
+                seekTickStep = step
                 isSliding = true
                 sliderValue = newValue
             },
@@ -994,3 +1007,6 @@ fun NowPlayingScreenContent(
             )
     }
 }
+
+/** While the seek bar is dragged, a haptic tick each time this much of the song is crossed. */
+private const val SEEK_TICK_MS = 10_000L
